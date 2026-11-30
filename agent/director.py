@@ -595,14 +595,14 @@ def sync_ep(eid, name=None):
     for i, s in enumerate(shots):
         if i in have:
             save_shot(pid, {"id": have[i]["id"], "prompt": s.get("prompt") or "",
-                            "dur": float(s.get("dur") or 5)})
+                            "dur": float(s.get("dur") or 5), "note": s.get("meta") or ""})
             bind_from_prompt(pid, have[i]["id"], s.get("prompt") or "")
         else:
             sid = add_shot(pid, nold)
             con = db()
-            con.execute("UPDATE dir_shots SET ord=?,title=?,prompt=?,dur=?,continuity=?,updated=? WHERE id=?",
+            con.execute("UPDATE dir_shots SET ord=?,title=?,prompt=?,dur=?,continuity=?,note=?,updated=? WHERE id=?",
                         (i, "镜 %02d" % s["no"], s.get("prompt") or "", float(s.get("dur") or 5),
-                         1 if i else 0, now(), sid))
+                         1 if i else 0, s.get("meta") or "", now(), sid))
             con.commit()
             con.close()
             nold += 1
@@ -917,6 +917,58 @@ def need_costumes(pid, nid):
     return need
 
 
+def needs_of(pid, nid):
+    items = registry(nid)
+    have = {i["label"] for i in items if i["path"]}
+    need = {"character": [], "prop": [], "scene": []}
+    seen = set()
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT note,prompt FROM dir_shots WHERE project_id=? AND run_enabled=1", (pid,))]
+    con.close()
+    for r in rows:
+        meta = _j(r["note"], {}) if r["note"] else {}
+        if not isinstance(meta, dict):
+            meta = {}
+        for c in (meta.get("cast") or []):
+            nm = (c or {}).get("name") or ""
+            cost = (c or {}).get("costume") or ""
+            key = nm + ("·" + cost if cost else "")
+            if not nm or key in have or key in seen:
+                continue
+            seen.add(key)
+            need["character"].append((nm, cost))
+        for p in (meta.get("prop") or []):
+            if p and p not in have and p not in seen:
+                seen.add(p)
+                need["prop"].append((p, ""))
+        sc = (meta.get("scene") or "").strip()
+        if sc and sc not in have and sc not in seen:
+            seen.add(sc)
+            need["scene"].append((sc, ""))
+    return need
+
+
+def _asset_id_of(nid, name):
+    con = db()
+    r = con.execute("SELECT id FROM assets WHERE novel_id=? AND name=? AND kind='character' "
+                    "ORDER BY id LIMIT 1", (nid, name)).fetchone()
+    con.close()
+    return int(r["id"]) if r else 0
+
+
+def make_asset(kind, name, look, nid):
+    aid = _asset_id_of(nid, name) if kind == "character" else 0
+    if not aid:
+        a = _hpost(BASE + "/api/asset", {"novel_id": nid, "kind": kind, "name": name,
+                                         "look": look or "", "sex": ""})
+        aid = int(a.get("id") or 0)
+    if not aid:
+        raise RuntimeError("建资产失败：%s" % name)
+    j = int(_hpost(BASE + "/api/gen", {"asset_id": aid, "mode": "single"}).get("job") or 0)
+    return aid, j
+
+
 def asset_index(nid):
     """AI 可读索引：每个编号出场在哪些集哪镜；每镜成片是否已落盘。"""
     nid = int(nid or 0)
@@ -1156,34 +1208,61 @@ def _auto(tid, pid, eid, dry):
         r = sync_ep(eid)
         _task_log(tid, "导演台同步：%d 镜（新建 %s）" % (r.get("shots") or 0, r.get("created")))
 
-        # 分镜用到、索引里还没有的换装：自动补图再登记，全自动不留人工环节
+        # 分镜要什么就按需求补图；索引齐了才继续，缺一项就停
         try:
-            miss = need_costumes(pid, nid)
-            if miss:
-                _task_log(tid, "分镜要 %d 套新服装，自动补图：%s" % (
-                    len(miss), "、".join("%s·%s" % (n, c) for n, c, _ in miss)))
-                for k, (nm, cost, aid) in enumerate(miss):
-                    v = make_variant({"asset_id": aid, "novel_id": nid, "label": cost, "look": cost})
-                    if v.get("error"):
-                        _task_log(tid, "补 %s·%s 失败：%s" % (nm, cost, v["error"]))
+            need = needs_of(pid, nid)
+            todo = sum(len(v) for v in need.values())
+            if todo:
+                _task_log(tid, "按分镜需求补图 %d 项：%s" % (todo, "、".join(
+                    [("%s·%s" % (n, c)) if c else n for n, c in
+                     need["character"] + need["prop"] + need["scene"]])))
+                k = 0
+                for nm, cost in need["character"]:
+                    if cost:
+                        aid = _asset_id_of(nid, nm)
+                        if not aid:
+                            aid, j = make_asset("character", nm, "", nid)
+                            _wait_job(j, tid, "补人物 %s" % nm, 600)
+                        v = make_variant({"asset_id": aid, "novel_id": nid,
+                                          "label": cost, "look": cost})
+                        _task_log(tid, "补 %s·%s → %s" % (nm, cost,
+                                                          ("image%s" % v["idx"]) if v.get("idx") else v.get("error")))
                     else:
-                        _task_log(tid, "补 %s·%s → image%s" % (nm, cost, v.get("idx")))
-                    _task_set(tid, progress=45 + int(9 * (k + 1) / max(1, len(miss))), note="补换装")
+                        aid, j = make_asset("character", nm, "", nid)
+                        _wait_job(j, tid, "补人物 %s" % nm, 600)
+                        _task_log(tid, "补人物 %s（资产 %d）" % (nm, aid))
+                    k += 1
+                    _task_set(tid, progress=45 + int(9 * k / max(1, todo)), note="按分镜补图")
+                for nm, _c in need["prop"]:
+                    aid, j = make_asset("prop", nm, "", nid)
+                    _wait_job(j, tid, "补道具 %s" % nm, 600)
+                    _task_log(tid, "补道具 %s（资产 %d）" % (nm, aid))
+                    k += 1
+                for nm, _c in need["scene"]:
+                    aid, j = make_asset("scene", nm, "", nid)
+                    _wait_job(j, tid, "补场景 %s" % nm, 600)
+                    _task_log(tid, "补场景 %s（资产 %d）" % (nm, aid))
+                    k += 1
                 registry_ensure(nid)
-                con = db()
-                rows = [dict(x) for x in con.execute(
-                    "SELECT id,prompt FROM dir_shots WHERE project_id=? AND prompt LIKE '%·%'", (pid,))]
-                con.close()
-                for x in rows:
-                    con2 = db()
-                    con2.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image'",
-                                 (pid, x["id"]))
-                    con2.commit()
-                    con2.close()
-                    bind_from_prompt(pid, x["id"], x["prompt"] or "")
-                _task_log(tid, "新服装已登记并重挂图位")
+            left = needs_of(pid, nid)
+            missing = [x[0] + ("·" + x[1] if x[1] else "")
+                       for x in left["character"] + left["prop"] + left["scene"]]
+            if missing:
+                raise RuntimeError("资产索引不完整，缺：" + "、".join(missing))
+            _task_log(tid, "资产索引完整，重挂图位")
+            con = db()
+            rows = [dict(x) for x in con.execute(
+                "SELECT id,prompt FROM dir_shots WHERE project_id=? AND run_enabled=1", (pid,))]
+            con.close()
+            for x in rows:
+                con2 = db()
+                con2.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image'",
+                             (pid, x["id"]))
+                con2.commit()
+                con2.close()
+                bind_from_prompt(pid, x["id"], x["prompt"] or "")
         except Exception as e:
-            _task_log(tid, "补换装环节出错：%s" % str(e)[:120])
+            raise RuntimeError("资产准备失败：%s" % str(e)[:200])
 
         _task_set(tid, progress=55, note="逐镜出片")
 

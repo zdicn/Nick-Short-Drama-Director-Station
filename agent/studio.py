@@ -101,6 +101,8 @@ def init_db():
         con.execute("ALTER TABLE shots ADD COLUMN h3 TEXT DEFAULT ''")
     if "lines" not in have:
         con.execute("ALTER TABLE shots ADD COLUMN lines TEXT DEFAULT ''")
+    if "meta" not in have:
+        con.execute("ALTER TABLE shots ADD COLUMN meta TEXT DEFAULT ''")
     have = {r[1] for r in con.execute("PRAGMA table_info(eps)")}
     if "board" not in have:
         con.execute("ALTER TABLE eps ADD COLUMN board TEXT DEFAULT ''")
@@ -670,6 +672,9 @@ def _slots_from_plan(plan, ep_no, text, cast):
         out.append({"no": i, "dur": int(round(dur)), "speaker": spk or None, "line": line,
                     "lines": json.dumps(row.get("lines") or [], ensure_ascii=False) if (row.get("lines") or []) else "",
                     "prompt": pr,
+                    "meta": json.dumps({"cast": row.get("cast_list") or [],
+                                        "prop": [x for x in (prop.split("、") if prop else []) if x],
+                                        "scene": g(row, "scene")}, ensure_ascii=False),
                     "h3": _h3_of(i, row.get("stage") or "", size, move, ang, body, line, prop,
                                  start, end, dur, cast)})
     return out
@@ -787,6 +792,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
         '"line":"原文台词逐字，没人说话留空",',
         '"prop":["本镜主道具，最多 2 个，只能取资产索引里已登记的道具名；没有就空数组"],',
         '"end":"本镜结束时最显眼的状态",',
+        '"scene":"本镜发生的场景，取资产索引里已登记的场景名，同集尽量复用同一处",',
         '"beat":"动作节拍，写具体过程"}]}',
     ]
     usr = ("把下面这一集拆成若干镜。本集正文 %d 字，按中文叙事 12 字/秒估约 %d 秒；"
@@ -801,11 +807,12 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
            "5) 最后一镜停在悬念，动作悬停后切黑；\n"
            "6) 场景限定在同一处连续空间；\n"
            "7) cast 是对象数组，每人写清 name 和 costume（这套衣服，没换装写 基础装），"
-           "costume 只能取资产索引里该角色已登记的服装名，索引里没有就别编；禁止写 image 编号。\n"
+           "name 写正文里出现的完整姓名，不许用「女主/男主」代称；索引里有这套衣服就沿用那个服装名，"
+           "没有就按正文写这套衣服叫什么；禁止写 image 编号。\n"
            "可用人物：%s；本集主道具：%s。\n资产索引（编号＝每套图唯一对应，同人换装另占号）：\n%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
            % (len(text), int(_est), _s0, _s1, _nmin, _nmax,
               "、".join(PROJ.P.get("stages") or []), "".join(schema),
-              "、".join(cast) or "主角", prop or "无", index_txt or "（暂无，先写名字即可）",
+              "、".join(cast) or "从正文里认人，写完整姓名", prop or "无", index_txt or "（暂无，先写名字即可）",
               prev_tail[-200:], text[:8000]))
     data = llm_json(sysmsg, usr)
     texts = lambda v: "".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v or "")
@@ -907,9 +914,11 @@ def do_shots(jid, eid):
     con.execute("UPDATE eps SET shots=? WHERE id=?", (json.dumps(shots, ensure_ascii=False), eid))
     con.execute("DELETE FROM shots WHERE ep_id=?", (eid,))
     for s in shots:
-        con.execute("INSERT INTO shots(ep_id,no,dur,speaker,line,prompt,h3,lines,updated) VALUES(?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO shots(ep_id,no,dur,speaker,line,prompt,h3,lines,meta,updated) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (eid, s.get("no"), s.get("dur", 5), s.get("speaker") or "", s.get("line") or "",
-                     s.get("prompt") or "", s.get("h3") or "", s.get("lines") or "", now()))
+                     s.get("prompt") or "", s.get("h3") or "", s.get("lines") or "",
+                     s.get("meta") or "", now()))
     con.commit()
     con.close()
     log("第 %d 集分镜 %d 镜（%s）" % (ep["no"], len(shots), how))
