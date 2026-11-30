@@ -8,155 +8,116 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
 button,select,input,textarea{font-family:inherit;color:inherit}
-.btn{background:var(--pan2);border:1px solid var(--line);border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer}
+.btn{background:var(--pan2);border:1px solid var(--line);border-radius:7px;padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#3a4152;background:#1b1f2b}
 .btn.pri{background:linear-gradient(180deg,#e8c070,#c9a153);color:#171206;border:0;font-weight:700}
-.btn.gho{background:transparent}
+.btn.sm{padding:3px 8px;font-size:11.5px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-header{display:flex;align-items:center;gap:10px;padding:9px 14px;background:var(--pan);border-bottom:1px solid var(--line)}
+header{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--pan);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .logo{font-weight:800;letter-spacing:.5px;color:var(--gold)}
 .logo small{color:var(--dim);font-weight:400;margin-left:6px;font-size:11px}
 .spacer{flex:1}
-.summ{display:flex;gap:14px;color:var(--dim);font-size:12px}
+.summ{display:flex;gap:13px;color:var(--dim);font-size:12px}
 .summ b{color:var(--gold);font-weight:700}
-main{flex:1;display:flex;min-height:0}
-#left{width:258px;flex:0 0 258px;background:var(--pan);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-#center{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
-#right{width:330px;flex:0 0 330px;background:var(--pan);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.phead{padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-#shotlist{overflow:auto;flex:1;padding:6px}
-.shot{display:flex;gap:8px;padding:8px;border:1px solid transparent;border-radius:8px;cursor:pointer;margin-bottom:4px;background:#0e1017}
-.shot:hover{border-color:#2b3142}
-.shot.on{border-color:var(--gold);background:#181a24}
-.shot .no{color:var(--gold);font-weight:700;font-size:12px;min-width:24px}
-.shot .t{flex:1;min-width:0}
-.shot .t b{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.shot .t span{color:var(--dim);font-size:11px}
-.dot{width:7px;height:7px;border-radius:50%;background:#3a4152;align-self:center}
+.bar2{display:flex;align-items:center;gap:14px;padding:5px 14px;background:#0e1017;border-bottom:1px solid var(--line);color:var(--dim);font-size:11.5px}
+main{flex:1;min-height:0;overflow:auto;padding:14px 0 8px}
+#cards{max-width:1160px;margin:0 auto;padding:0 16px}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:11px}
+.card.on{border-color:#4d4634}
+.chead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chead .no{color:var(--gold);font-weight:800;font-size:13px;min-width:26px}
+.chead .times{color:var(--dim);font-size:11.5px}
+.chead .sp{flex:1}
+.dot{width:7px;height:7px;border-radius:50%;background:#3a4152;display:inline-block}
 .dot.done{background:var(--ok)}.dot.err{background:var(--er)}.dot.run{background:var(--wa)}
-#editor{flex:1;overflow:auto;padding:14px 16px;min-height:0}
-.row{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
-label.f{color:var(--dim);font-size:12px;margin-right:4px}
-input[type=text],input[type=number],select{background:#0e1017;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:12px;outline:none}
-input[type=text]:focus,input[type=number]:focus,select:focus,textarea:focus{border-color:#4a5468}
-textarea{width:100%;background:#0e1017;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:12.5px;line-height:1.7;resize:vertical;outline:none;min-height:110px}
-h3{font-size:13px;margin:16px 0 8px;color:var(--gold);font-weight:700;display:flex;align-items:center;gap:8px}
-h3 .tip{color:var(--dim);font-weight:400;font-size:11.5px}
-.slots{display:grid;grid-template-columns:repeat(6,1fr);gap:7px}
-.slot{border:1px dashed #2a2f3e;border-radius:8px;height:88px;position:relative;overflow:hidden;background:#0e1017;display:flex;align-items:center;justify-content:center;color:#5d6478;font-size:11px;cursor:pointer}
-.slot img{width:100%;height:100%;object-fit:cover}
-.slot .tag{position:absolute;top:4px;left:5px;background:#000a;border-radius:4px;padding:1px 5px;font-size:10px;color:var(--gold)}
-.slot .x{position:absolute;top:3px;right:4px;background:#000a;border-radius:4px;padding:0 5px;font-size:11px;color:#cfd3de;display:none}
-.slot:hover .x{display:block}
+.sw{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:11.5px;cursor:pointer}
+.assets{display:flex;gap:10px;margin-top:8px;align-items:flex-start;flex-wrap:wrap}
+.aimg{display:grid;grid-template-columns:repeat(9,52px);gap:5px}
+.mini{width:52px;height:60px;border-radius:6px;border:1px dashed #2a2f3e;background:#0e1017;position:relative;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#515868;font-size:10px}
+.mini img{width:100%;height:100%;object-fit:cover}
+.mini .t{position:absolute;left:2px;top:2px;background:#000a;border-radius:3px;padding:0 3px;font-size:9px;color:var(--gold)}
+.mini .x{position:absolute;right:2px;top:1px;background:#000a;border-radius:3px;padding:0 4px;font-size:10px;color:#cfd3de;display:none}
+.mini:hover .x{display:block}
+.avs{display:flex;flex-direction:column;gap:5px}
+.avline{display:flex;gap:5px;align-items:center}
+.avline .lb{color:#5d6478;font-size:10.5px;width:22px}
+.chip{font-size:10.5px;padding:2px 6px;border-radius:5px;border:1px solid #2a2f3e;color:#5d6478;cursor:pointer;background:#0e1017}
+.chip.has{border-color:#4a432e;color:var(--gold)}
+.audios{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px}
+.audios audio{height:30px}
+.script{margin-top:9px;border-top:1px solid #1b1f28;padding-top:6px}
+.script summary{cursor:pointer;font-size:12px;color:var(--gold);list-style:none;display:flex;gap:9px;align-items:baseline;padding:4px 6px;border-radius:6px;background:#0e1017}
+.script summary:hover{background:#131722}
+.script[open] summary{border-bottom:1px solid #1b1f28;border-radius:6px 6px 0 0}
+.script summary::-webkit-details-marker{display:none}
+.script summary .sumline{color:var(--dim);font-weight:400;font-size:11.5px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.script summary .ar{color:#5d6478;font-size:11px}
+.fgr{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.fgr i{font-style:normal;font-size:11px;background:#0e1017;border:1px solid #212633;border-radius:5px;padding:2px 7px;color:#9aa3b5}
+.fgr i b{color:var(--gold);font-weight:600;margin-right:4px}
+textarea{width:100%;background:#0e1017;border:1px solid var(--line);border-radius:7px;padding:8px 9px;font-size:12.5px;line-height:1.72;resize:vertical;outline:none;min-height:96px}
+input[type=text],input[type=number],select{background:#0e1017;border:1px solid var(--line);border-radius:6px;padding:4px 7px;font-size:12px;outline:none}
+textarea:focus,input:focus,select:focus{border-color:#4a5468}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.hint{color:var(--dim);font-size:11.5px}
+.filmbtn{border-color:#4a432e;color:var(--gold)}
+.acts{display:flex;gap:6px;margin-top:9px}
+#track{flex:0 0 auto;border-top:1px solid var(--line);background:var(--pan);padding:7px 12px;display:flex;gap:7px;overflow-x:auto;align-items:stretch}
+.tk{flex:0 0 auto;border-radius:7px;background:#0e1017;border:1px solid var(--line);padding:5px 8px;cursor:pointer;min-width:96px}
+.tk.on{border-color:var(--gold)}
+.tk b{display:block;font-size:11px}
+.tk span{color:var(--dim);font-size:10px}
+.tk .bar{height:3px;border-radius:2px;background:#242836;margin-top:4px}
+.tk .bar i{display:block;height:100%;border-radius:2px;background:var(--gold)}
+#drawer{position:fixed;top:0;right:0;width:380px;height:100vh;background:var(--pan);border-left:1px solid var(--line);transform:translateX(100%);transition:.22s;z-index:50;display:flex;flex-direction:column;padding:10px 12px;overflow:auto}
+#drawer.on{transform:none}
+.dtitle{display:flex;align-items:center;justify-content:space-between;color:var(--gold);font-weight:700;font-size:12.5px;margin:4px 0 8px}
 .panbox{background:var(--pan2);border:1px solid var(--line);border-radius:9px;padding:9px 10px;margin-bottom:9px}
-.panbox .t{font-size:12px;color:var(--gold);font-weight:700;margin-bottom:7px;display:flex;justify-content:space-between;align-items:center}
-.panbox .t span{color:var(--dim);font-weight:400;font-size:11px}
-.field{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;font-size:12px;color:var(--dim)}
-.field select,.field input{width:146px}
-.switch{display:flex;align-items:center;gap:6px}
-.q{border-bottom:1px solid #1c202b;padding:6px 0;font-size:11.5px}
+.panbox .t{font-size:12px;color:var(--gold);font-weight:700;margin-bottom:7px}
+.field{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:12px;color:var(--dim)}
+.field select,.field input{width:140px}
+.q{border-bottom:1px solid #1c202b;padding:5px 0;font-size:11.5px}
 .q b{color:var(--gold)}
 .q .st{float:right;color:var(--dim)}
-#log{font:11px/1.6 ui-monospace,Consolas,monospace;color:#9aa3b5;background:#080a0f;border-radius:8px;padding:8px;height:140px;overflow:auto;white-space:pre-wrap}
-#track{flex:0 0 128px;border-top:1px solid var(--line);background:var(--pan);padding:8px 12px;overflow:auto;display:flex;gap:8px;align-items:flex-start}
-.tk{min-width:108px;border-radius:8px;background:#0e1017;border:1px solid var(--line);padding:6px 8px;cursor:pointer}
-.tk.on{border-color:var(--gold)}
-.tk b{display:block;font-size:11.5px}
-.tk span{color:var(--dim);font-size:10.5px}
-.tk .bar{height:3px;border-radius:2px;background:#242836;margin-top:5px}
-.tk .bar i{display:block;height:100%;border-radius:2px;background:var(--gold)}
-#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1d2230;border:1px solid #3a4152;padding:7px 14px;border-radius:20px;font-size:12px;opacity:0;transition:.25s;pointer-events:none;z-index:60}
-#toast.on{opacity:1;bottom:36px}
-video{width:100%;border-radius:8px;background:#000}
-.hint{color:var(--dim);font-size:11.5px;line-height:1.6}
-.sep{height:1px;background:var(--line);margin:10px 0}
+#log{font:11px/1.6 ui-monospace,Consolas,monospace;color:#9aa3b5;background:#080a0f;border-radius:8px;padding:8px;height:220px;overflow:auto;white-space:pre-wrap}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1d2230;border:1px solid #3a4152;padding:7px 14px;border-radius:20px;font-size:12px;opacity:0;transition:.25s;pointer-events:none;z-index:80}
+#toast.on{opacity:1;bottom:34px}
 </style>
 </head>
 <body>
 <header>
   <div class="logo">尼可导演台<small>Nike Director</small></div>
-  <select id="projSel" style="min-width:170px" onchange="pickProject(this.value)"></select>
-  <button class="btn gho" onclick="newProject()">新建</button>
-  <button class="btn gho" onclick="importEp()">从剧集导入</button>
+  <select id="projSel" style="min-width:190px" onchange="pickProject(this.value)"></select>
+  <button class="btn sm" onclick="newProject()">新建</button>
+  <button class="btn sm" onclick="importEp()">从剧集导入</button>
   <div class="spacer"></div>
   <div class="summ" id="summ"></div>
+  <button class="btn sm" onclick="openDrawer()">队列 · 日志</button>
+  <button class="btn sm" onclick="mergeNow()">合成成片</button>
+  <button class="btn pri" id="bRun" onclick="runAll()">生成全部</button>
 </header>
+<div class="bar2">
+  <label class="sw"><input type="checkbox" id="fDry" checked> 演练模式（不调模型，只出占位片）</label>
+  <span>每镜单独成段，合成按首尾相接；「只重跑本镜」会保留旧段并自动整集重拼</span>
+  <div class="spacer"></div>
+  <span id="metaLine"></span>
+</div>
 
-<main>
-  <div id="left">
-    <div class="phead">
-      <button class="btn gho" onclick="shotOp('add')">+ 新增</button>
-      <button class="btn gho" onclick="shotOp('copy')">复制</button>
-      <button class="btn gho" onclick="shotOp('del')">删除</button>
-      <div class="spacer"></div>
-      <button class="btn gho" onclick="moveShot(-1)">↑</button>
-      <button class="btn gho" onclick="moveShot(1)">↓</button>
-    </div>
-    <div id="shotlist"></div>
-  </div>
+<main><div id="cards"></div></main>
+<div id="track"></div>
 
-  <div id="center">
-    <div id="editor"></div>
-    <div id="track"></div>
-  </div>
-
-  <div id="right">
-    <div style="padding:10px;overflow:auto;flex:1">
-      <div class="panbox">
-        <div class="t">输出与采样<span>全局</span></div>
-        <div class="field"><label>比例</label><select id="fAspect" onchange="saveMeta()">
-          <option>9:16</option><option>16:9</option><option>1:1</option></select></div>
-        <div class="field"><label>分辨率</label><select id="fMp" onchange="saveMeta()">
-          <option value="0.2">0.2MP</option><option value="0.3">0.3MP</option><option value="0.4">0.4MP</option>
-          <option value="0.5">0.5MP</option><option value="0.6">0.6MP</option><option value="0.8">0.8MP</option>
-          <option value="1">1MP</option></select></div>
-        <div class="field"><label>实际尺寸</label><span id="whTxt" style="color:var(--tx)">—</span></div>
-        <div class="field"><label>音频模式</label><select id="fAudio" onchange="saveMeta()">
-          <option value="reference">原声参考（绑音色）</option>
-          <option value="generate">按提示词生成</option>
-          <option value="silent">静音</option></select></div>
-        <div class="field"><label>段间引导</label><span class="switch"><input type="checkbox" id="fCont" onchange="saveMeta()"> 启用</span></div>
-        <div class="field"><label>连续帧数</label><input type="number" id="fOv" min="1" max="60" onchange="saveMeta()" style="width:80px"></div>
-        <div class="sep"></div>
-        <div class="field"><label>Steps</label><input type="number" id="fSteps" min="1" max="60" onchange="saveMeta()" style="width:80px"></div>
-        <div class="field"><label>CFG</label><input type="number" id="fCfg" step="0.1" onchange="saveMeta()" style="width:80px"></div>
-        <div class="field"><label>Seed</label><input type="number" id="fSeed" onchange="saveMeta()" style="width:100px" placeholder="随机"></div>
-        <div class="field"><label>Shift V/A</label><span style="display:flex;gap:6px">
-          <input type="number" id="fSv" step="0.5" onchange="saveMeta()" style="width:56px">
-          <input type="number" id="fSa" step="0.5" onchange="saveMeta()" style="width:56px"></span></div>
-      </div>
-
-      <div class="panbox">
-        <div class="t">生成<span id="runTip"></span></div>
-        <div class="row" style="margin-bottom:8px">
-          <button class="btn pri" id="bRun" onclick="runAll()">开始生成</button>
-          <button class="btn" id="bOne" onclick="runOne()">只重跑本镜</button>
-        </div>
-        <div class="row" style="margin-bottom:8px">
-          <button class="btn" onclick="mergeNow()">合成成片</button>
-          <button class="btn gho" id="bCancel" onclick="cancelTask()" disabled>取消</button>
-        </div>
-        <div class="row"><label class="switch hint"><input type="checkbox" id="fDry" checked> 演练模式（不调模型，只出占位片）</label></div>
-        <div id="pv" style="margin-top:8px"></div>
-      </div>
-
-      <div class="panbox">
-        <div class="t">任务队列</div>
-        <div id="qtasks" class="hint">暂无任务</div>
-      </div>
-
-      <div class="panbox">
-        <div class="t">实时日志</div>
-        <div id="log">暂无日志。开始生成后这里显示逐镜进度。</div>
-      </div>
-    </div>
-  </div>
-</main>
+<div id="drawer">
+  <div class="dtitle"><span>任务 / 日志 / 全局</span><button class="btn sm" onclick="openDrawer(false)">关闭</button></div>
+  <div class="panbox"><div class="t">全局设置</div><div id="setBody"></div></div>
+  <div class="panbox"><div class="t">任务队列</div><div id="qtasks" class="hint">暂无任务</div></div>
+  <div class="panbox"><div class="t">实时日志</div><div id="log">暂无日志。</div></div>
+  <div class="panbox"><div class="t">成片预览</div><div id="pv" class="hint">还没有合成片</div></div>
+</div>
 
 <div id="toast"></div>
 
 <script>
-let S = {projects: [], eps: [], cur: null, sel: 0, task: 0, timer: null};
+let S = {projects: [], eps: [], cur: null, task: 0, timer: null, lastTasks: []};
 const $ = (id) => document.getElementById(id);
 const api = async (u, o) => {
   const r = await fetch(u, o ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(o)} : undefined);
@@ -166,6 +127,9 @@ function toast(t, err) {
   const el = $('toast'); el.textContent = t; el.style.borderColor = err ? '#e86868' : '#3a4152';
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2200);
 }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function openDrawer(on) { $('drawer').classList.toggle('on', on === undefined ? !$('drawer').classList.contains('on') : !!on); }
+
 async function boot() {
   const epParam = new URLSearchParams(location.search).get('ep');
   if (epParam) {
@@ -182,108 +146,153 @@ async function boot() {
   if (S.projects.length) {
     const want = localStorage.getItem('dir:last');
     const id = S.projects.some(p => String(p.id) === want) ? want : S.projects[0].id;
+    $('projSel').value = id;
     pickProject(id);
-  } else {
-    S.cur = null; renderAll();
-  }
+  } else { S.cur = null; renderAll(); }
 }
-function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 async function pickProject(id) {
   if (!id) return;
   localStorage.setItem('dir:last', id);
-  S.cur = await api('/api/dir/project?id=' + id);
-  S.sel = Math.min(S.sel || 0, (S.cur.shots || []).length - 1);
-  if (S.sel < 0) S.sel = 0;
+  const r = await api('/api/dir/project?id=' + id);
+  if (r && r.error) { toast(r.error, 1); return; }
+  S.cur = r;
   renderAll(); pollTask();
 }
-function renderAll() { renderHead(); renderList(); renderEditor(); renderTrack(); renderMeta(); renderTasks(); }
+function renderAll() { renderHead(); renderCards(); renderTrack(); renderSet(); renderTasks(S.lastTasks); }
+
 function renderHead() {
   const c = S.cur;
   if (!c || c.error) { $('summ').innerHTML = '<span>先新建项目或从剧集导入</span>'; return; }
+  const m = c.project.meta;
   $('summ').innerHTML = `<span>总时长 <b>${c.total.toFixed(1)}s</b></span><span>镜头 <b>${c.count}</b></span>
-    <span>运行 <b>${c.run}</b></span><span>比例 <b>${c.project.meta.aspect}</b></span>
-    <span>输出 <b>${c.project.meta.width}×${c.project.meta.height}</b></span>`;
+    <span>参与 <b>${c.run}</b></span><span>比例 <b>${m.aspect}</b></span><span>输出 <b>${m.width}×${m.height}</b></span>`;
+  $('metaLine').textContent = `fps ${m.fps} · 帧网格 5+17k · 音频 ${m.audio === 'reference' ? '原声参考' : m.audio}`;
+  $('bRun').textContent = `生成全部（${c.run} 镜）`;
 }
-function renderList() {
-  const c = S.cur; if (!c || c.error) { $('shotlist').innerHTML = ''; return; }
-  $('shotlist').innerHTML = c.shots.map((s, i) => {
-    const cls = s.status === 'done' ? 'done' : (S.task && S.task.status === 'running' && s.status === 'running' ? 'run' : '');
-    return `<div class="shot ${i === S.sel ? 'on' : ''}" onclick="selShot(${i})">
-      <div class="dot ${cls}"></div>
-      <div class="t"><b>${esc(s.title)}</b><span>${s.start.toFixed(1)}–${s.end.toFixed(1)}s · ${Number(s.dur).toFixed(1)}s · ${s.frames}帧${s.run_enabled ? '' : ' · 跳过'}</span></div>
-      <div class="no">${String(i + 1).padStart(2, '0')}</div></div>`;
-  }).join('') || '<div class="hint" style="padding:12px">还没有镜头</div>';
+
+function slotMini(s, kind, it) {
+  const lb = {image: '图', video: '视', audio: '音'}[kind] + it.idx;
+  if (kind === 'image') {
+    const inner = it.path ? `<img src="/api/file?p=${encodeURIComponent(it.path)}">` : `<span>${lb}</span>`;
+    return `<div class="mini" data-sid="${s.id}" data-kind="image" data-idx="${it.idx}" title="${esc(it.path || '空')}">${inner}
+      <span class="t">${lb}</span>${it.path ? `<span class="x">×</span>` : ''}</div>`;
+  }
+  return `<span class="chip ${it.path ? 'has' : ''}" data-sid="${s.id}" data-kind="${kind}" data-idx="${it.idx}" title="${esc(it.path || '空')}">${lb}${it.path ? ' ✓' : ''}</span>`;
 }
-function selShot(i) { S.sel = i; renderList(); renderEditor(); renderTrack(); }
-function curShot() { return S.cur && S.cur.shots ? S.cur.shots[S.sel] : null; }
-function renderEditor() {
-  const c = S.cur; if (!c || c.error) { $('editor').innerHTML = '<div class="hint">先在顶部新建项目，或从剧集导入分镜。</div>'; return; }
-  const s = curShot(); if (!s) { $('editor').innerHTML = '<div class="hint">没有镜头</div>'; return; }
-  const slot = (kind, it) => {
-    const label = {image: '图', video: '视', audio: '音'}[kind] + it.idx;
-    const inner = it.path
-      ? (kind === 'image' ? `<img src="/api/file?p=${encodeURIComponent(it.path)}">` : `<span style="color:#9aa3b5">${kind === 'video' ? '视频' : '音频'} ${it.idx}</span>`)
-      : `<span>${label}<br>未上传</span>`;
-    return `<div class="slot" onclick="pickSlot('${kind}',${it.idx})" title="${esc(it.path || '')}">
-      ${inner}<span class="tag">${label}</span>${it.path ? `<span class="x" onclick="clearSlot(event,'${kind}',${it.idx})">×</span>` : ''}</div>`;
-  };
+
+function fieldsOf(p) {
+  const out = []; const re = /【([^】]{1,14})】([^【]*)/g; let m;
+  while ((m = re.exec(p || ''))) {
+    const v = m[2].replace(/；$/g, '').trim();
+    if (v) out.push([m[1], v]);
+  }
+  return out;
+}
+function sumLine(p) {
+  const f = fieldsOf(p);
+  const pick = (k) => { const x = f.find(a => a[0].includes(k)); return x ? x[1] : ''; };
+  const bits = [];
+  if (pick('景别')) bits.push('景别 ' + pick('景别'));
+  if (pick('台词')) bits.push('台词 ' + pick('台词'));
+  if (pick('入画')) bits.push('入画 ' + pick('入画'));
+  bits.push((p || '').length + ' 字');
+  return bits.join(' · ');
+}
+
+function renderCards() {
+  const c = S.cur;
+  if (!c || c.error) { $('cards').innerHTML = '<div class="hint" style="padding:24px">先在顶部新建项目，或从剧集导入分镜。</div>'; return; }
   const chars = (c.assets || []).filter(a => a.kind === 'character');
-  const opts = chars.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
-  $('editor').innerHTML = `
-    <div class="row">
-      <label class="f">标题</label><input type="text" id="sTitle" value="${esc(s.title)}" style="width:220px" oninput="dirty()">
-      <label class="f">时长</label><input type="number" id="sDur" value="${Number(s.dur).toFixed(2)}" min="1" step="0.5" style="width:88px" oninput="dirty()">
-      <span class="hint">帧数 <b style="color:var(--gold)">${s.frames}</b>（5+17k 网格）</span>
-      <div class="spacer"></div>
-      <label class="switch hint"><input type="checkbox" id="sCont" ${s.continuity ? 'checked' : ''} oninput="dirty()"> 引用上一镜头</label>
-      <label class="switch hint"><input type="checkbox" id="sRun" ${s.run_enabled ? 'checked' : ''} oninput="dirty()"> 参与运行</label>
+  const charOpts = chars.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  const vprefix = (c.project.meta.width || 480) + '×' + (c.project.meta.height || 832);
+  $('cards').innerHTML = c.shots.map((s, i) => {
+    const st = s.status === 'done' ? 'done' : (s.status === 'running' ? 'run' : (s.status === 'error' ? 'err' : ''));
+    const audios = (s.slots.audio || []).filter(a => a.path)
+      .map(a => `<audio controls preload="none" src="/api/file?p=${encodeURIComponent(a.path)}"></audio>`).join('');
+    const f = fieldsOf(s.prompt);
+    return `<article class="card" id="c${s.id}">
+  <div class="chead">
+    <span class="no">${String(i + 1).padStart(2, '0')}</span>
+    <span class="times">${s.start.toFixed(1)}–${s.end.toFixed(1)}s · ${Number(s.dur).toFixed(1)}s · ${s.frames}帧</span>
+    <span class="dot ${st}"></span><span class="hint">${esc(s.status || '未出')}</span>
+    <div class="sp"></div>
+    <label class="sw"><input type="checkbox" data-f="cont" data-sid="${s.id}" ${s.continuity ? 'checked' : ''}> 引用上一镜</label>
+    <label class="sw"><input type="checkbox" data-f="run" data-sid="${s.id}" ${s.run_enabled ? 'checked' : ''}> 参与运行</label>
+    ${s.video ? `<button class="btn sm filmbtn" data-play="${esc(s.video)}">▶ 本镜成片</button>` : ''}
+    <button class="btn sm" onclick="runOne(${s.ord})">只重跑本镜</button>
+    <button class="btn sm" onclick="shotOp('copy',${s.id})">复制</button>
+    <button class="btn sm" onclick="shotOp('del',${s.id})">删除</button>
+  </div>
+  <div class="assets">
+    <div class="aimg">${(s.slots.image || []).map(it => slotMini(s, 'image', it)).join('')}</div>
+    <div class="avs">
+      <div class="avline"><span class="lb">视</span>${(s.slots.video || []).map(it => slotMini(s, 'video', it)).join('')}</div>
+      <div class="avline"><span class="lb">音</span>${(s.slots.audio || []).map(it => slotMini(s, 'audio', it)).join('')}</div>
+      <div class="avline"><span class="lb">人</span><select data-bind="${s.id}" style="width:120px"><option value="">选人进图位</option>${charOpts}</select>
+        <button class="btn sm" onclick="bindChar(${s.id})">绑</button></div>
     </div>
-    <div class="row"><label class="f">镜头提示词</label><span class="hint" id="pLen">${(s.prompt || '').length} 字</span></div>
-    <textarea id="sPrompt" placeholder="主体、动作、景别、机位、运镜、情绪、光线；素材用 @图像1 / @视频1 / @音频1 绑定" oninput="dirty()">${esc(s.prompt)}</textarea>
-    <div class="row" style="margin-top:8px"><label class="f">负面</label><input type="text" id="sNeg" value="${esc(s.negative)}" style="flex:1" placeholder="不要字幕 / 不要额外人物 / 不要抖动" oninput="dirty()"></div>
-    <h3>镜头素材<span class="tip">编号固定，空槽不补位、不发占位图</span></h3>
-    <div class="slots">${(s.slots.image || []).map(it => slot('image', it)).join('')}</div>
-    <div class="slots" style="margin-top:7px;grid-template-columns:repeat(3,1fr)">${(s.slots.video || []).map(it => slot('video', it)).join('')}</div>
-    <div class="slots" style="margin-top:7px;grid-template-columns:repeat(3,1fr)">${(s.slots.audio || []).map(it => slot('audio', it)).join('')}</div>
-    <div class="row" style="margin-top:9px">
-      <label class="f">选人物进 1 号图位</label><select id="pickChar"><option value="">—</option>${opts}</select>
-      <button class="btn gho" onclick="bindChar()">绑定</button>
-      <span class="hint">人物图优先取定妆单图，其次半身像</span>
-    </div>
-    ${s.video ? `<h3>本镜成片</h3><video src="/api/file?p=${encodeURIComponent(s.video)}" controls preload="metadata"></video>` : ''}
-    <h3>公共素材<span class="tip">全场共用，镜头级留空时兜底</span></h3>
-    <div class="slots">${(c.common.image || []).map(it => slot('image', it)).join('')}</div>`;
-  if (s.video) {} 
+  </div>
+  ${audios ? `<div class="audios">${audios}</div>` : ''}
+  <details class="script">
+    <summary><b>镜头脚本</b><span class="sumline">${esc(sumLine(s.prompt))}</span><span class="ar">展开</span></summary>
+    <div class="fgr">${f.map(a => `<i><b>${esc(a[0])}</b>${esc(a[1].slice(0, 60))}</i>`).join('') || '<i>提示词还没写</i>'}</div>
+    <div class="row"><input type="text" data-f="title" data-sid="${s.id}" value="${esc(s.title)}" style="width:200px" placeholder="镜头标题">
+      <input type="number" data-f="dur" data-sid="${s.id}" value="${Number(s.dur).toFixed(2)}" min="1" step="0.5" style="width:80px" placeholder="时长">
+      <span class="hint">秒 → ${s.frames} 帧</span>
+      <div class="spacer" style="flex:1"></div>
+      <span class="hint">${vprefix} · 提示词 ${(s.prompt || '').length} 字</span></div>
+    <textarea data-f="prompt" data-sid="${s.id}" style="margin-top:7px" placeholder="【景别】…【画面内容】…【台词】…">${esc(s.prompt)}</textarea>
+    <div class="row"><input type="text" data-f="neg" data-sid="${s.id}" value="${esc(s.negative)}" style="flex:1" placeholder="负面：不要字幕 / 不要额外人物 / 不要抖动"></div>
+  </details>
+</article>`;
+  }).join('') || '<div class="hint" style="padding:24px">还没有镜头。从剧集导入，或点右上「新建」。</div>';
 }
-let saveTimer = null;
-function dirty() {
-  const s = curShot(); if (!s) return;
-  $('pLen').textContent = ($('sPrompt').value || '').length + ' 字';
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    await api('/api/dir/shot', {project_id: S.cur.project.id, op: 'save', id: s.id,
-      title: $('sTitle').value, prompt: $('sPrompt').value, negative: $('sNeg').value,
-      dur: parseFloat($('sDur').value) || 5, continuity: $('sCont').checked, run_enabled: $('sRun').checked});
-    const fresh = await api('/api/dir/project?id=' + S.cur.project.id);
-    S.cur = fresh; renderHead(); renderList(); renderTrack();
-  }, 500);
-}
-async function shotOp(op) {
+
+// 输入委托：防抖保存
+const timers = {};
+document.addEventListener('input', (ev) => {
+  const t = ev.target; const sid = t.dataset.sid; if (!sid) return;
+  const f = t.dataset.f;
+  if (!f) return;
+  clearTimeout(timers[sid]);
+  timers[sid] = setTimeout(() => saveShot(sid), 450);
+});
+document.addEventListener('change', (ev) => {
+  const t = ev.target; if (!t.dataset.sid) return;
+  if (t.type === 'checkbox') saveShot(t.dataset.sid);
+});
+async function saveShot(sid) {
   if (!S.cur || S.cur.error) return;
-  const s = curShot();
-  const body = {project_id: S.cur.project.id, op};
-  if (op !== 'add') { if (!s) return toast('先选一镜', 1); body.id = s.id; }
-  if (op === 'add') body.at = s ? s.ord + 1 : 0;
-  await api('/api/dir/shot', body);
-  await pickProject(S.cur.project.id);
+  const s = S.cur.shots.find(x => String(x.id) === String(sid)); if (!s) return;
+  const g = (f) => { const el = document.querySelector(`[data-f="${f}"][data-sid="${sid}"]`); return el ? el.value : undefined; };
+  const ckb = (f) => { const el = document.querySelector(`[data-f="${f}"][data-sid="${sid}"]`); return el ? el.checked : undefined; };
+  const prompt = g('prompt'); const dur = parseFloat(g('dur')) || s.dur;
+  await api('/api/dir/shot', {project_id: S.cur.project.id, op: 'save', id: s.id,
+    title: g('title') ?? s.title, prompt: prompt ?? s.prompt, negative: g('neg') ?? s.negative,
+    dur, continuity: ckb('cont') ?? !!s.continuity, run_enabled: ckb('run') ?? !!s.run_enabled});
+  s.prompt = prompt ?? s.prompt; s.dur = dur; s.title = g('title') ?? s.title; s.negative = g('neg') ?? s.negative;
+  s.continuity = ckb('cont') ? 1 : 0; s.run_enabled = ckb('run') ? 1 : 0;
+  const r = await api('/api/dir/project?id=' + S.cur.project.id);
+  if (r && !r.error) {
+    S.cur = r; renderHead(); renderTrack();
+    const sum = document.querySelector(`#c${sid} .sumline`);
+    if (sum) sum.textContent = sumLine(prompt ?? '');
+  }
 }
-async function moveShot(d) {
-  const s = curShot(); if (!s) return;
-  await api('/api/dir/shot', {project_id: S.cur.project.id, op: 'move', id: s.id, delta: d});
-  S.sel = Math.max(0, S.sel + d * 0);
-  await pickProject(S.cur.project.id);
-}
-function pickSlot(kind, idx) {
+
+// 素材槽：点击换图/清空
+document.addEventListener('click', async (ev) => {
+  const x = ev.target.closest('.mini .x');
+  if (x) { ev.stopPropagation(); const m = x.closest('.mini'); await putSlot(m.dataset.sid, 'image', Number(m.dataset.idx), '', 0); return; }
+  const m = ev.target.closest('.mini, .chip');
+  if (m) { ev.stopPropagation(); pickSlot(m.dataset.sid, m.dataset.kind, Number(m.dataset.idx)); return; }
+  const fl = ev.target.closest('.filmbtn');
+  if (fl) {
+    openDrawer(true);
+    $('pv').innerHTML = `<video style="width:100%;border-radius:8px" controls autoplay src="/api/file?p=${encodeURIComponent(fl.dataset.play)}&t=${Date.now()}"></video>`;
+  }
+});
+function pickSlot(sid, kind, idx) {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = kind === 'image' ? 'image/*' : (kind === 'video' ? 'video/*' : 'audio/*, .wav, .mp3');
   inp.onchange = async () => {
@@ -291,67 +300,97 @@ function pickSlot(kind, idx) {
     const b64 = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
     const up = await api('/api/upload', {data: b64, name: f.name.replace(/\.\w+$/, ''), ext: (f.name.split('.').pop() || 'png')});
     if (up.error) return toast(up.error, 1);
-    await putSlot(kind, idx, up.path, 0);
+    await putSlot(sid, kind, idx, up.path, 0);
   };
   inp.click();
 }
-async function putSlot(kind, idx, path, asset_id) {
-  await api('/api/dir/slot', {project_id: S.cur.project.id, shot_id: (curShot() || {}).id || 0, kind, idx, path, asset_id});
-  await pickProject(S.cur.project.id);
+async function putSlot(sid, kind, idx, path, asset_id) {
+  await api('/api/dir/slot', {project_id: S.cur.project.id, shot_id: Number(sid), kind, idx, path, asset_id});
+  await reload();
 }
-async function clearSlot(ev, kind, idx) {
-  ev.stopPropagation();
-  await putSlot(kind, idx, '', 0);
-}
-async function bindChar() {
-  const id = $('pickChar').value; if (!id) return toast('选一个人物', 1);
+async function bindChar(sid) {
+  const sel = document.querySelector(`[data-bind="${sid}"]`); const id = sel.value;
+  if (!id) return toast('先选一个人物', 1);
   const a = (S.cur.assets || []).find(x => String(x.id) === id); if (!a) return;
+  const used = []; S.cur.shots.find(s => String(s.id) === String(sid)).slots.image.forEach(it => { if (it.path) used.push(it.idx); });
+  let k = 1; while (used.includes(k) && k < 9) k++;
   const p = a.single || a.portrait || a.card || a.ref || '';
   if (!p) return toast('这个人物还没有图', 1);
-  await putSlot('image', 1, p, a.id);
-  toast('已绑定 ' + a.name);
+  await putSlot(sid, 'image', k, p, a.id);
+  toast('已绑到图' + k + ' · ' + a.name);
 }
+async function reload() {
+  const r = await api('/api/dir/project?id=' + S.cur.project.id);
+  if (r && !r.error) { S.cur = r; renderAll(); }
+}
+async function shotOp(op, id) {
+  if (!S.cur || S.cur.error) return;
+  const body = {project_id: S.cur.project.id, op};
+  if (op !== 'add') body.id = id;
+  await api('/api/dir/shot', body);
+  await reload();
+  const d = await api('/api/dir/list'); S.projects = d.projects; refreshSel();
+}
+function refreshSel() {
+  $('projSel').innerHTML = S.projects.map(p => `<option value="${p.id}">${esc(p.name)} · ${p.done}/${p.shots} 镜</option>`).join('');
+  $('projSel').value = S.cur ? S.cur.project.id : '';
+}
+
 function renderTrack() {
   const c = S.cur; if (!c || c.error) { $('track').innerHTML = ''; return; }
-  $('track').innerHTML = c.shots.map((s, i) => `<div class="tk ${i === S.sel ? 'on' : ''}" onclick="selShot(${i})">
+  $('track').innerHTML = c.shots.map((s, i) => `<div class="tk" onclick="jump(${s.id})">
     <b>镜 ${String(i + 1).padStart(2, '0')} · ${Number(s.dur).toFixed(1)}s</b>
     <span>${s.start.toFixed(2)} → ${s.end.toFixed(2)}</span>
     <span>${s.continuity ? '接上一镜' : '硬切'}${s.run_enabled ? '' : ' · 跳过'}</span>
     <div class="bar"><i style="width:${Math.min(100, Number(s.dur) / 10 * 100)}%"></i></div></div>`).join('');
 }
+function jump(id) {
+  const el = $('c' + id); if (!el) return;
+  el.scrollIntoView({behavior: 'smooth', block: 'center'});
+  el.classList.add('on'); setTimeout(() => el.classList.remove('on'), 900);
+}
+
 const SZ = {'9:16': {0.2: [320,608], 0.3: [416,736], 0.4: [480,832], 0.5: [544,928], 0.6: [576,1024], 0.8: [672,1184], 1: [736,1344]},
              '16:9': {0.2: [608,352], 0.3: [736,416], 0.4: [864,480], 0.6: [1056,608], 0.8: [1216,672], 1: [1376,768]},
              '1:1': {0.4: [640,640], 0.6: [768,768], 0.8: [896,896], 1: [1024,1024]}};
-function renderMeta() {
-  const c = S.cur; if (!c || c.error) return;
+function renderSet() {
+  const c = S.cur; if (!c || c.error) { $('setBody').innerHTML = '<div class="hint">先选项目</div>'; return; }
   const m = c.project.meta;
+  const sz = SZ[m.aspect] && (SZ[m.aspect][m.mp] || '') || [m.width, m.height];
+  $('setBody').innerHTML = `
+    <div class="field"><label>比例</label><select id="fAspect" onchange="saveMeta()"><option>9:16</option><option>16:9</option><option>1:1</option></select></div>
+    <div class="field"><label>分辨率</label><select id="fMp" onchange="saveMeta()"><option value="0.2">0.2MP</option><option value="0.3">0.3MP</option><option value="0.4">0.4MP</option><option value="0.5">0.5MP</option><option value="0.6">0.6MP</option><option value="0.8">0.8MP</option><option value="1">1MP</option></select></div>
+    <div class="field"><label>实际尺寸</label><span style="color:var(--tx)">${sz[0]}×${sz[1]}</span></div>
+    <div class="field"><label>音频模式</label><select id="fAudio" onchange="saveMeta()"><option value="reference">原声参考（绑音色）</option><option value="generate">按提示词生成</option><option value="silent">静音</option></select></div>
+    <div class="field"><label>段间引导</label><span class="sw"><input type="checkbox" id="fCont" onchange="saveMeta()"> 启用</span></div>
+    <div class="field"><label>连续帧数</label><input type="number" id="fOv" min="1" max="60" onchange="saveMeta()" style="width:80px"></div>
+    <div class="field"><label>Steps</label><input type="number" id="fSteps" min="1" max="60" onchange="saveMeta()" style="width:80px"></div>
+    <div class="field"><label>CFG</label><input type="number" id="fCfg" step="0.1" onchange="saveMeta()" style="width:80px"></div>
+    <div class="field"><label>Seed</label><input type="number" id="fSeed" onchange="saveMeta()" style="width:96px" placeholder="随机"></div>
+    <div class="field"><label>Shift V/A</label><span style="display:flex;gap:5px"><input type="number" id="fSv" step="0.5" onchange="saveMeta()" style="width:52px"><input type="number" id="fSa" step="0.5" onchange="saveMeta()" style="width:52px"></span></div>`;
   $('fAspect').value = m.aspect; $('fMp').value = String(m.mp);
   $('fAudio').value = m.audio || 'reference';
   $('fCont').checked = !!m.cont.on; $('fOv').value = m.cont.frames;
   $('fSteps').value = m.adv.steps; $('fCfg').value = m.adv.cfg;
   $('fSeed').value = m.adv.seed || '';
   $('fSv').value = m.adv.shift_video; $('fSa').value = m.adv.shift_audio;
-  const sz = SZ[m.aspect] && (SZ[m.aspect][m.mp] || '') || [m.width, m.height];
-  $('whTxt').textContent = sz[0] + '×' + sz[1];
-  $('bRun').textContent = '开始生成（' + c.run + ' 镜）';
-  $('runTip').textContent = c.total.toFixed(1) + 's';
 }
 async function saveMeta() {
   if (!S.cur || S.cur.error) return;
-  const meta = {aspect: $('fAspect').value, mp: parseFloat($('fMp').value),
-    audio: $('fAudio').value,
+  const meta = {aspect: $('fAspect').value, mp: parseFloat($('fMp').value), audio: $('fAudio').value,
     cont: {on: $('fCont').checked, frames: parseInt($('fOv').value) || 22},
     adv: {steps: parseInt($('fSteps').value) || 25, cfg: parseFloat($('fCfg').value) || 1,
           seed: parseInt($('fSeed').value) || 0,
           shift_video: parseFloat($('fSv').value) || 12, shift_audio: parseFloat($('fSa').value) || 3}};
   await api('/api/dir/project', {id: S.cur.project.id, meta});
-  S.cur = await api('/api/dir/project?id=' + S.cur.project.id);
-  renderAll();
+  await reload();
 }
+
 async function newProject() {
   const name = prompt('项目名', '新导演台项目'); if (!name) return;
   const r = await api('/api/dir/project', {name});
-  await boot(); pickProject(r.id);
+  if (r.error) return toast(r.error, 1);
+  await boot(); $('projSel').value = r.id; pickProject(r.id);
 }
 async function importEp() {
   if (!S.eps.length) return toast('没有可导入的剧集', 1);
@@ -359,7 +398,7 @@ async function importEp() {
   if (!pick) return;
   const r = await api('/api/dir/project/from_ep', {ep_id: parseInt(pick)});
   if (r.error) return toast(r.error, 1);
-  await boot(); pickProject(r.id);
+  await boot(); $('projSel').value = r.id; pickProject(r.id);
   toast('已导入 ' + r.shots + ' 镜');
 }
 async function runAll() {
@@ -368,15 +407,14 @@ async function runAll() {
   const r = await api('/api/dir/run', {project_id: S.cur.project.id, mode: 'all', dry});
   if (r.error) return toast(r.error, 1);
   S.task = r.task; toast((dry ? '演练' : '真出片') + '：' + r.shots + ' 镜入队');
-  pollTask();
+  openDrawer(true); pollTask();
 }
-async function runOne() {
-  const s = curShot(); if (!s) return toast('先选一镜', 1);
+async function runOne(ord) {
   const dry = $('fDry').checked ? 1 : 0;
-  const r = await api('/api/dir/run', {project_id: S.cur.project.id, mode: 'one', only: [s.ord], dry});
+  const r = await api('/api/dir/run', {project_id: S.cur.project.id, mode: 'one', only: [ord], dry});
   if (r.error) return toast(r.error, 1);
-  S.task = r.task; toast('只重跑镜 ' + String(s.ord + 1).padStart(2, '0'));
-  pollTask();
+  S.task = r.task; toast('只重跑镜 ' + String(ord + 1).padStart(2, '0'));
+  openDrawer(true); pollTask();
 }
 async function cancelTask() {
   if (!S.task) return;
@@ -384,10 +422,12 @@ async function cancelTask() {
   toast('已请求取消');
 }
 async function mergeNow() {
+  if (!S.cur || S.cur.error) return;
   const r = await api('/api/dir/merge', {project_id: S.cur.project.id});
   if (r.error) return toast(r.error, 1);
   toast('已合成 ' + r.n + ' 段');
-  $('pv').innerHTML = `<video src="/api/file?p=${encodeURIComponent(r.path)}?t=${Date.now()}" controls></video>`;
+  openDrawer(true);
+  $('pv').innerHTML = `<video style="width:100%;border-radius:8px" controls src="/api/file?p=${encodeURIComponent(r.path)}&t=${Date.now()}"></video>`;
 }
 async function pollTask() {
   clearTimeout(S.timer);
@@ -400,14 +440,12 @@ async function pollTask() {
     if (t && !t.error) {
       $('log').textContent = t.log || '暂无日志';
       $('log').scrollTop = $('log').scrollHeight;
-      $('bCancel').disabled = ['done', 'error', 'cancelled'].includes(t.status);
       if (t.status === 'done' && t.result && t.result.merged) {
-        if (!$('pv').dataset.p) {
+        if ($('pv').dataset.p !== t.result.merged) {
           $('pv').dataset.p = t.result.merged;
-          $('pv').innerHTML = `<video src="/api/file?p=${encodeURIComponent(t.result.merged)}?t=${Date.now()}" controls></video>`;
+          $('pv').innerHTML = `<video style="width:100%;border-radius:8px" controls src="/api/file?p=${encodeURIComponent(t.result.merged)}&t=${Date.now()}"></video>`;
+          await reload();
         }
-        S.cur = await api('/api/dir/project?id=' + S.cur.project.id);
-        renderList(); renderHead();
       }
     }
   }
@@ -416,10 +454,12 @@ async function pollTask() {
 function renderTasks(list) {
   list = list || S.lastTasks || []; S.lastTasks = list;
   if (!list.length) { $('qtasks').innerHTML = '暂无任务'; return; }
-  $('qtasks').innerHTML = list.slice(0, 8).map(t => `<div class="q">
+  $('qtasks').innerHTML = list.slice(0, 10).map(t => `<div class="q">
     <b>#${t.id}</b> ${t.dry ? '演练' : '真出片'} · ${(t.selection || []).length} 镜
     <span class="st">${t.status} ${t.progress}%</span><br>
-    <span style="color:#7c8395">${esc(t.note || '')}</span></div>`).join('');
+    <span style="color:#7c8395">${esc(t.note || '')}</span>
+    ${['done', 'error', 'cancelled'].includes(t.status) ? '' : `<span class="st"><a href="#" onclick="cancelTask();return false" style="color:var(--er)">取消</a></span>`}
+  </div>`).join('');
 }
 boot();
 </script>
