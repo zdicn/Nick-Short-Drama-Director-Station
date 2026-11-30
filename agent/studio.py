@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from settings import CFG as _CFG
 import prompts as P
+import boot
 import nike_profile as PROJ
 
 ROOT = _CFG["paths"]["root"]
@@ -362,7 +363,7 @@ def run_job(jid):
     con.close()
     set_job(jid, "running")
     fn = {"split": do_split, "shots": do_shots, "extract": do_extract, "gen": do_gen,
-          "shotimg": do_shot_img, "auto": do_auto, "video": do_video, "inframe": do_inframe}[j["kind"]]
+          "shotimg": do_shot_img, "auto": do_auto, "video": do_video, "inframe": do_inframe, "bootstrap": boot.do_bootstrap}[j["kind"]]
     try:
         fn(jid, j["ref"])
         set_job(jid, "done")
@@ -1802,6 +1803,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"id": nid})
             if p == "/api/split":
                 return self._send(200, {"job": enqueue("split", int(body["novel_id"]), "text")})
+            if p == "/api/bootstrap":
+                return self._send(200, {"job": enqueue("bootstrap", int(body["novel_id"]), "text")})
             if p == "/api/shots":
                 return self._send(200, {"job": enqueue("shots", int(body["ep_id"]), "text")})
             if p == "/api/extract":
