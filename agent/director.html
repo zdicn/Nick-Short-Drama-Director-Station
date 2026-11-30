@@ -49,6 +49,14 @@ h3 .tip{color:var(--dim);font-weight:400;font-size:11.5px}
 .slot .x{position:absolute;top:3px;right:4px;background:#000a;border-radius:4px;padding:0 5px;font-size:11px;color:#cfd3de;display:none}
 .slot:hover .x{display:block}
 .panbox{background:var(--pan2);border:1px solid var(--line);border-radius:9px;padding:9px 10px;margin-bottom:9px}
+.regrow{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px dashed rgba(255,255,255,.06)}
+.regrow:last-child{border-bottom:0}
+.regrow .rn{width:52px;flex:0 0 52px;font:600 10px/1.2 ui-monospace,monospace;color:var(--gold);letter-spacing:.3px}
+.regrow img,.regrow .ph{width:26px;height:46px;flex:0 0 26px;object-fit:cover;border-radius:4px;background:#171b25}
+.regrow .ph{display:flex;align-items:center;justify-content:center;font-size:9px;color:#6d7688}
+.regrow .rt{min-width:0;flex:1}
+.regrow .rt b{display:block;font:500 12px/1.3 inherit;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.regrow .rt span{display:block;font-size:10px;color:#7d879c}
 .panbox .t{font-size:12px;color:var(--gold);font-weight:700;margin-bottom:7px;display:flex;justify-content:space-between;align-items:center}
 .panbox .t span{color:var(--dim);font-weight:400;font-size:11px}
 .field{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;font-size:12px;color:var(--dim)}
@@ -102,6 +110,10 @@ video{width:100%;border-radius:8px;background:#000}
 
   <div id="right">
     <div style="padding:10px;overflow:auto;flex:1">
+      <div class="panbox">
+        <div class="t">资产名录<span id="regTip">image 索引</span></div>
+        <div id="regbox"><div class="hint" style="padding:8px">加载中…</div></div>
+      </div>
       <div class="panbox">
         <div class="t">输出与采样<span>全局</span></div>
         <div class="field"><label>比例</label><select id="fAspect" onchange="saveMeta()">
@@ -188,13 +200,34 @@ async function boot() {
   }
 }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+async function loadReg() {
+  const c = S.cur;
+  if (!c || c.error) { S.reg = []; renderReg(); return; }
+  const nid = c.project.novel_id || 0;
+  try { S.reg = (await api('/api/dir/registry?novel=' + nid)).items || []; } catch (e) { S.reg = []; }
+  renderReg();
+}
+function renderReg() {
+  const box = $('regbox'); if (!box) return;
+  const items = S.reg || [];
+  const kindTxt = {character: '人物', scene: '场景', prop: '道具'};
+  if (!items.length) { box.innerHTML = '<div class="hint" style="padding:8px">还没有资产，先跑提取</div>'; return; }
+  const cn = items.filter(r => r.kind === 'character').length;
+  $('regTip').textContent = `image 索引 · 人物 ${cn} / 共 ${items.length}`;
+  box.innerHTML = items.map(r => `
+    <div class="regrow" title="${esc(r.label)}${r.path ? '\n' + esc(r.path) : ''}">
+      <div class="rn">${r.kind === 'character' ? 'image' + r.idx : (r.kind === 'scene' ? 'S' + r.idx : 'P' + r.idx)}</div>
+      ${r.has_img ? `<img src="/api/file?p=${encodeURIComponent(r.path)}">` : '<div class="ph">无</div>'}
+      <div class="rt"><b>${esc(r.label)}</b><span>${kindTxt[r.kind] || r.kind}${r.locked ? ' · 锁' : ''}${r.used ? ' · ' + r.used + ' 镜' : ' · 未用'}</span></div>
+    </div>`).join('');
+}
 async function pickProject(id) {
   if (!id) return;
   localStorage.setItem('dir:last', id);
   S.cur = await api('/api/dir/project?id=' + id);
   S.sel = Math.min(S.sel || 0, (S.cur.shots || []).length - 1);
   if (S.sel < 0) S.sel = 0;
-  renderAll(); pollTask();
+  renderAll(); loadReg(); pollTask();
 }
 function renderAll() { renderHead(); renderList(); renderEditor(); renderTrack(); renderMeta(); renderTasks(); }
 function renderHead() {
@@ -392,6 +425,7 @@ async function mergeNow() {
 async function pollTask() {
   clearTimeout(S.timer);
   if (!S.cur || S.cur.error) return;
+  if (!S.regAt || Date.now() - S.regAt > 5000) { S.regAt = Date.now(); loadReg(); }
   const ts = await api('/api/dir/tasks?project_id=' + S.cur.project.id);
   renderTasks(ts.tasks || []);
   if (!S.task && ts.tasks && ts.tasks.length) S.task = ts.tasks[0];

@@ -96,7 +96,33 @@ def registry(nid):
     con = db()
     rows = [dict(r) for r in con.execute(
         "SELECT * FROM dir_registry WHERE novel_id=? ORDER BY idx", (nid,))]
+    ids = [int(r["asset_id"]) for r in rows if r["asset_id"]]
+    ast = {}
+    use = {}
+    if ids:
+        q = "SELECT id,kind,name,locked,status FROM assets WHERE id IN (%s)" % ",".join("?" * len(ids))
+        for a in con.execute(q, ids):
+            ast[int(a["id"])] = dict(a)
+        con.close()
+        con = db()
+        pids = [int(p["id"]) for p in con.execute("SELECT id FROM dir_projects WHERE novel_id=?", (nid,))]
+        if pids:
+            q = ("SELECT path, COUNT(DISTINCT shot_id) c FROM dir_slots WHERE path!='' "
+                 "AND project_id IN (%s) GROUP BY path" % ",".join("?" * len(pids)))
+            for row in con.execute(q, pids):
+                try:
+                    use[str(row[0])] = int(row[1] or 0)
+                except Exception:
+                    continue
     con.close()
+    for r in rows:
+        a = ast.get(int(r["asset_id"] or 0)) or {}
+        r["kind"] = a.get("kind") or "character"
+        r["asset_name"] = a.get("name") or ""
+        r["locked"] = int(a.get("locked") or 0)
+        r["status"] = a.get("status") or ""
+        r["used"] = use.get(str(r["path"]), 0)
+        r["has_img"] = bool(r["path"])
     return rows
 
 
@@ -423,42 +449,117 @@ def _chars_of(pid):
     return rows
 
 
+def _reg_pick(items, name, kinds):
+    name = (name or "").strip()
+    if not name:
+        return None
+    for it in items:
+        if it["kind"] in kinds and it["path"] and it["label"] == name:
+            return it
+    for it in items:
+        if it["kind"] in kinds and it["path"] and it["label"].startswith(name + "·"):
+            return it
+    return None
+
+
+def _reg_costume(items, name, costume):
+    name = (name or "").strip()
+    if not costume:
+        return _reg_pick(items, name, {"character"})
+    key = name + "·" + costume.strip()
+    for it in items:
+        if it["label"] == key and it["path"]:
+            return it
+    for it in items:
+        if (it["path"] and it["label"].startswith(name + "·")
+                and (costume.strip() in it["label"] or it["label"].split("·", 1)[1] in costume)):
+            return it
+    return _reg_pick(items, name, {"character"})
+
+
 def bind_from_prompt(pid, sid, prompt):
-    """按【入画】把人物图挂进 1..N 号图位；只填空槽，不覆盖已绑的。"""
-    m = re.search(r"【入画】([^；]*)", prompt or "")
-    if not m:
-        return 0
-    if "无人" in m.group(1) or "空镜" in m.group(1):
-        return 0
-    names = [x for x in re.split(r"[、，,／/ ]+", m.group(1)) if x]
-    if not names:
-        return 0
-    chars = _chars_of(pid)
+    """按名录编号挂图：入画人物（含括号内服装）/道具/场景依次占 1..9 图位；只填空槽。"""
+    con = db()
+    p = con.execute("SELECT novel_id FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    con.close()
+    nid = int((p["novel_id"] if p else 0) or 0)
+    items = registry(nid)
     con = db()
     rows = [dict(r) for r in con.execute(
-        "SELECT idx,asset_id,path FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image' AND path<>''", (pid, sid))]
+        "SELECT idx,asset_id,path FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image' AND path<>''",
+        (pid, sid))]
     con.close()
     used = {int(r["idx"]) for r in rows}
-    bound = {int(r["asset_id"] or 0) for r in rows}
+    bound = {int(r["asset_id"] or 0) for r in rows if r["asset_id"]}
+    seen, plan = set(), []
+
+    def add(it):
+        if not it or not it["path"]:
+            return
+        aid = int(it["asset_id"] or 0)
+        if aid and aid in seen:
+            return
+        seen.add(aid)
+        plan.append(it)
+
+    segs = []
+    for pat in (r"【入画】([^；]*)", r"【画面内容】([^；]*)"):
+        mm = re.search(pat, prompt or "")
+        if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
+            segs.append(mm.group(1))
+    seg = "，".join(segs)
+
+    def scan(kinds):
+        hit = []
+        for it in items:
+            if it["kind"] not in kinds or not it["path"]:
+                continue
+            base = it["label"].split("·")[0]
+            if base not in seg:
+                continue
+            cost = it["label"].partition("·")[2]
+            if cost and cost not in seg:
+                continue
+            hit.append((seg.find(base), -len(it["label"]), it))
+        hit.sort(key=lambda x: (x[0], x[1]))
+        out, got = [], set()
+        for _, _, it in hit:
+            b = it["label"].split("·")[0]
+            if b in got:
+                continue
+            got.add(b)
+            out.append(it)
+        return out
+
+    if seg:
+        for it in scan({"character"}):
+            add(it)
+
+    dm = re.search(r"【道具】([^；]*)", prompt or "")
+    dseg = dm.group(1) if dm else ""
+    if dseg and "无" not in dseg:
+        for it in [i for i in items if i["kind"] == "prop" and i["path"] and i["label"] in dseg]:
+            add(it)
+
+    for it in [i for i in items if i["kind"] == "scene" and i["path"]]:
+        if it["label"] and it["label"] in (prompt or ""):
+            add(it)
+            break
+
     k = 0
-    for nm in names:
-        cand = [c for c in chars if c["name"] == nm]
-        if not cand:
-            continue
-        c = max(cand, key=lambda x: x["id"])
-        if int(c["id"]) in bound:      # 这个人已经在这镜里，不重复占位
-            continue
-        img = c.get("single") or c.get("portrait") or c.get("card") or c.get("ref") or ""
-        if not img:
+    for it in plan:
+        aid = int(it["asset_id"] or 0)
+        if aid and aid in bound:
             continue
         while (k + 1) in used and k < 9:
             k += 1
         if k >= 9:
             break
         k += 1
-        set_slot(pid, {"shot_id": sid, "kind": "image", "idx": k, "path": img, "asset_id": c["id"]})
+        set_slot(pid, {"shot_id": sid, "kind": "image", "idx": k, "path": it["path"], "asset_id": aid})
         used.add(k)
-        bound.add(int(c["id"]))
+        if aid:
+            bound.add(aid)
     return k
 
 
