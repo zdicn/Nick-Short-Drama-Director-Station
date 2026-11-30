@@ -1,0 +1,19 @@
+{
+  "title": "修真界团宠",
+  "category": "other",
+  "skill": "nike-short-drama",
+  "summary": "80 集竖屏短剧 · 玄学团宠 × 豪门",
+  "stages": {"script": 2, "image": 1, "audio": 0, "video": 1, "publish": 0},
+  "episodes": [
+    {
+      "no": 1,
+      "name": "退婚？先结一下祖宗欠的债！",
+      "dir": "ep01",
+      "stages": {"script": 2, "image": 1, "audio": 0, "video": 1},
+      "deliver": {}
+    }
+  ],
+  "schema": 2,
+  "updated": "2026-11-29 02:00:00",
+  "created": "2026-11-28 05:02:29"
+}

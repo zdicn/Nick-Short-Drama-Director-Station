@@ -1,0 +1,783 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>尼可短剧工场</title>
+<style>
+:root{
+  --bg:#080a0e;--sf:#101419;--sf2:#151a21;--sf3:#1b222a;--line:#202832;--line2:#2c3742;
+  --tx:#e8eef6;--mu:#8b97a6;--mu2:#5f6b79;
+  --ac:#3ad3a6;--cyan:#5ac8f5;--wa:#e6a95f;--bad:#e0695f;--bl:#7aa2f7;
+  --sb:252px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:
+  radial-gradient(1200px 600px at 12% -10%,#10202a 0%,transparent 60%),
+  radial-gradient(900px 500px at 100% 0%,#141026 0%,transparent 55%),
+  var(--bg);
+  color:var(--tx);font:13.5px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#232c37;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 侧栏 ---------- */
+aside{position:fixed;left:0;top:0;bottom:0;width:var(--sb);padding:14px 12px;border-right:1px solid var(--line);
+  background:linear-gradient(180deg,#0d1117f2,#0a0d12f2);backdrop-filter:blur(14px);overflow:auto;z-index:10}
+.brand{display:flex;gap:10px;align-items:center;padding:4px 6px 14px}
+.logo{width:34px;height:34px;border-radius:10px;flex:0 0 34px;
+  background:linear-gradient(140deg,#5ac8f5,#7aa2f7 45%,#3ad3a6);box-shadow:0 0 18px #5ac8f540,inset 0 0 0 1px #ffffff22}
+.brand b{display:block;font-size:15px;letter-spacing:.4px}
+.brand span{display:block;font-size:10.5px;color:var(--mu2);letter-spacing:1.5px;text-transform:uppercase}
+.search{display:flex;align-items:center;gap:8px;background:#0c1015;border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin:0 0 14px}
+.search input{border:0;background:none;color:var(--tx);outline:none;width:100%;font:12.5px inherit}
+.search kbd{font:10.5px ui-monospace,monospace;color:var(--mu2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.slabel{font-size:11px;color:var(--mu2);letter-spacing:.8px;margin:14px 6px 7px;display:flex;justify-content:space-between}
+.snav{border:1px solid var(--line);border-radius:10px;background:#0d1117;overflow:hidden;margin-bottom:6px}
+.snav a{display:flex;align-items:center;gap:9px;padding:9px 11px;color:#c3cedb;text-decoration:none;font-size:12.5px;border-bottom:1px solid #182029}
+.snav a:last-child{border-bottom:0}
+.snav a:hover{background:#131a22}
+.snav a.on{background:linear-gradient(90deg,#15303a,#121a22);color:#d9f6ff;box-shadow:inset 2px 0 0 var(--cyan)}
+.snav .ic{width:16px;text-align:center;opacity:.7}
+.books a{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:9px;color:#c3cedb;text-decoration:none;font-size:12.5px}
+.books a:hover{background:#121821}
+.books a.on{background:#15202b;color:#e8f6ff}
+.books a .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.books a .ct{font:11px ui-monospace,monospace;color:var(--mu2)}
+.mini{padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#0d1117;font-size:11.5px;color:var(--mu);margin-bottom:8px}
+.mini .row{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
+.mini .row b{color:#dbe6f2;font-weight:600;font-variant-numeric:tabular-nums}
+.mini .bar{height:4px;border-radius:3px;background:#0a0f14;margin-top:7px;overflow:hidden}
+.mini .bar i{display:block;height:100%;background:linear-gradient(90deg,#5ac8f5,#3ad3a6)}
+.slog{max-height:150px;overflow:auto;font:11px/1.55 ui-monospace,Menlo,monospace;color:#6f7b89}
+.slog div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- 主区 ---------- */
+.shell{margin-left:var(--sb);padding:16px 22px 70px;max-width:1560px}
+.crumb{display:flex;align-items:center;gap:8px;color:var(--mu);font-size:12.5px;margin-bottom:10px}
+.crumb a{color:var(--mu);text-decoration:none}
+.crumb .sep{color:#3d4854}
+.crumb b{color:#e8f2fb;font-weight:600}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.chip{font-size:11.5px;padding:3px 9px;border-radius:7px;border:1px solid var(--line);color:var(--mu);background:#0e1319;white-space:nowrap}
+.chip b{color:#dbe8f4;font-weight:600}
+.chip.g{color:var(--ac);border-color:#24513e;background:#0f1d17}
+.chip.r{color:var(--wa);border-color:#54402a;background:#1b1610}
+.chip.b{color:var(--cyan);border-color:#22485c;background:#0d1a22}
+.grow{flex:1}
+
+/* 流程四步 */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 14px}
+.step{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:9px;border:1px solid var(--line);
+  background:linear-gradient(180deg,#111720,#0d1218);font-size:12.5px;color:var(--mu)}
+.step .no{width:19px;height:19px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:11px;border:1px solid #2b3641;color:var(--mu);flex:0 0 19px}
+.step.on{color:#e9f8ff;border-color:#26566a;background:linear-gradient(180deg,#132430,#0f1a22)}
+.step.on .no{border-color:var(--cyan);color:#bfeaff;background:#102c39}
+.step.done .no{border-color:#24513e;color:#0c1a15;background:var(--ac)}
+.step .pg{margin-left:auto;font:11px ui-monospace,monospace;color:var(--mu2)}
+.step.on .pg{color:#9fdcf5}
+
+/* tab 行 */
+.tabs{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);margin:0 0 14px;flex-wrap:wrap}
+.tabs button{background:none;border:0;color:var(--mu2);padding:9px 13px;font-size:13px;cursor:pointer;position:relative}
+.tabs button:hover{color:var(--tx)}
+.tabs button.on{color:#eaf8ff}
+.tabs button.on:after{content:"";position:absolute;left:11px;right:11px;bottom:-1px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,var(--cyan),var(--ac))}
+.tabs .ct{font:11px ui-monospace,monospace;color:#6d7885;margin-left:5px}
+.tabs .grow{border-bottom:0}
+.tabs .act{background:#0e1319;border:1px solid var(--line);border-radius:8px;color:#c9d5e2;padding:6px 11px;font-size:12px;margin-left:6px}
+
+/* 面板 */
+.pan{background:linear-gradient(180deg,#10161d,#0d1218);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.pan>.ttl{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
+.pan>.ttl b{font-size:13.5px}
+.pan>.ttl span{color:var(--mu2);font-size:12px}
+button{background:#141b23;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 11px;font-size:12.5px;cursor:pointer;transition:.15s}
+button:hover{border-color:var(--line2);background:#1a232c}
+button.pri{background:linear-gradient(180deg,#2a7fa8,#1e6485);border-color:#317f9f;color:#eaf9ff}
+button.pri:hover{filter:brightness(1.08)}
+button.ok{background:#16382d;border-color:#28614a;color:#c6ffe9}
+button.gh{background:none;padding:4px 8px;color:var(--mu)}
+button.gh:hover{color:var(--tx)}
+button[disabled]{opacity:.35;cursor:not-allowed}
+input[type=text],input[type=password],select,textarea{background:#0b1014;border:1px solid var(--line);border-radius:8px;
+  color:var(--tx);padding:7px 10px;font:13px/1.55 inherit;outline:none;width:100%}
+input:focus,select:focus,textarea:focus{border-color:#2f6a84;box-shadow:0 0 0 3px #5ac8f51a}
+textarea{resize:vertical}
+.hint{color:var(--mu2);font-size:12px}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);color:var(--mu);background:#00000030;white-space:nowrap}
+.badge.ok{color:var(--ac);border-color:#24513e;background:#0f1d17}
+.badge.wa{color:var(--wa);border-color:#54402a;background:#1b1610}
+.badge.bad{color:var(--bad);border-color:#5a2f2d;background:#241413}
+.badge.bl{color:var(--cyan);border-color:#22485c;background:#0d1a22}
+.empty{color:var(--mu2);font-size:13px;padding:26px 0;text-align:center}
+
+/* 章节卡 */
+.fbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.fchip{font-size:12px;padding:5px 11px;border-radius:8px;border:1px solid var(--line);background:#0d1319;color:var(--mu);cursor:pointer}
+.fchip.on{color:#d9f6ff;border-color:#26566a;background:#122530}
+.fchip b{font:11px ui-monospace,monospace;color:#a9d9ea;margin-left:4px}
+.rng{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--mu2)}
+.rng input{width:52px;padding:4px 8px;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:14px}
+.ecard{position:relative;border:1px solid var(--line);border-radius:12px;background:#0f141a;overflow:hidden;transition:.16s}
+.ecard:hover{border-color:#2f3d4a;transform:translateY(-1px)}
+.ecard.sel{border-color:#317f9f;box-shadow:0 0 0 1px #317f9f55}
+.ecard .tb{position:relative;aspect-ratio:4/3;background:linear-gradient(160deg,#0a0e13,#0d1219);overflow:hidden}
+.ecard .tb img{width:100%;height:100%;object-fit:cover;object-position:50% 32%;display:block}
+.ecard .tb .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#39434f;font-size:12px}
+.ecard .tg{position:absolute;right:7px;top:7px;font-size:10.5px;padding:2px 7px;border-radius:6px;background:#000000bb;border:1px solid #24513e;color:var(--ac);backdrop-filter:blur(4px)}
+.ecard .tg.wa{color:var(--wa);border-color:#54402a}
+.ecard .tg.bl{color:var(--cyan);border-color:#22485c}
+.ecard .ck2{position:absolute;left:7px;top:7px;width:16px;height:16px;border-radius:5px;border:1px solid #3c4756;background:#000000aa;cursor:pointer}
+.ecard.sel .ck2{background:var(--cyan);border-color:var(--cyan)}
+.ecard .bd{padding:9px 10px 10px}
+.ecard .nm{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:6px;align-items:center}
+.ecard .sub{font:11px ui-monospace,monospace;color:var(--mu2);margin:3px 0 8px}
+.ecard .acts{display:flex;gap:5px}
+.ecard .acts button{flex:1;padding:5px 0;font-size:11.5px;border-radius:7px}
+.ecard .acts button.w{background:#23495c;border-color:#317f9f;color:#eaf9ff}
+
+/* 进度条 */
+.track{height:4px;border-radius:3px;background:#0a0f14;overflow:hidden}
+.track i{display:block;height:100%;background:linear-gradient(90deg,#5ac8f5,#3ad3a6)}
+.pill{display:inline-flex;align-items:center;gap:7px;color:var(--mu);font-variant-numeric:tabular-nums}
+.pill .track{width:64px;display:inline-block;vertical-align:-1px}
+
+/* 表 */
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--mu2);font-weight:500;font-size:11.5px;padding:7px 10px;border-bottom:1px solid var(--line)}
+td{padding:8px 10px;border-bottom:1px solid #182029;color:#ccd7e4}
+tbody tr:hover td{background:#ffffff05}
+td.mu{color:var(--mu2)} td.num{color:var(--mu);font-variant-numeric:tabular-nums}
+.wrap{overflow:auto}
+
+/* 分镜 */
+.epbox{border:1px solid var(--line);border-radius:12px;background:#0f141a;margin-bottom:12px;overflow:hidden}
+.ehead{display:flex;align-items:center;gap:12px;padding:12px 15px;cursor:pointer}
+.ehead:hover{background:#ffffff04}
+.ehead .caret{color:var(--mu2);font-size:11px;width:12px;transition:.2s}
+.epbox.open .caret{transform:rotate(90deg)}
+.ehead .t{flex:1;min-width:0}
+.ehead .t b{font-size:13.5px}
+.ehead .t .sub{color:var(--mu2);font-size:12px;margin-left:8px}
+.ehead .acts{display:flex;gap:6px;margin:0}
+.ebody{padding:0 15px 15px;border-top:1px solid #182029}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(216px,1fr));gap:11px;padding-top:13px}
+.scard{border:1px solid var(--line);border-radius:10px;background:#121821;overflow:hidden;display:flex;flex-direction:column}
+.scard.done{border-color:#24513e}
+.scard .img{height:184px;background:#07090c;position:relative;display:flex;align-items:center;justify-content:center;color:#39434f;font-size:11px}
+.scard .img img{width:100%;height:100%;object-fit:contain}
+.scard .img .fb{position:absolute;left:6px;top:6px;font-size:10.5px;padding:1px 6px;border-radius:5px;background:#000000a0;border:1px solid #24513e;color:var(--ac)}
+.scard .bd{padding:8px 10px 10px}
+.scard .top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;font-weight:600}
+.scard .ln{color:var(--mu);font-size:12px;margin:4px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rmap{font-size:11px;color:#7aa2f7;margin:0 0 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scard textarea{font-size:11.5px;min-height:56px;line-height:1.5;color:#b6c1d0;background:#0b1014}
+.scard .acts{display:flex;gap:6px;margin:8px 0 0;flex-wrap:wrap}
+.scard .acts button{flex:1;padding:4px 0;font-size:11.5px}
+
+/* 资产 */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(278px,1fr));gap:13px}
+.asset{background:linear-gradient(180deg,#111720,#0d1218);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:9px}
+.asset .hd{display:flex;align-items:center;gap:7px}
+.asset .hd input{padding:5px 9px;font-size:13px;font-weight:600;flex:1;min-width:0}
+.asset .media{display:flex;gap:9px;align-items:flex-start}
+.asset .ref{width:94px;flex:0 0 94px}
+.asset .ref .box{height:94px;border:1px dashed var(--line2);border-radius:8px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#0b1014}
+.asset .ref .box img{width:100%;height:100%;object-fit:cover;cursor:pointer}
+.asset .ref .box span{font-size:10.5px;color:var(--mu2);text-align:center;line-height:1.3}
+.asset .gen{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.asset .gen.one{grid-template-columns:1fr}
+.asset .cell .box{height:84px;border:1px solid var(--line);border-radius:8px;background:#0b1014;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.asset .cell .box img{width:100%;height:100%;object-fit:contain;cursor:pointer}
+.asset .cell .box span{font-size:10.5px;color:var(--mu2)}
+.asset .cell .lb{font-size:10.5px;color:var(--mu2);text-align:center;margin-top:3px}
+.asset .acts{display:flex;gap:6px;flex-wrap:wrap;margin:0}
+.exrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.exrow img{height:52px;border:1px solid var(--line);border-radius:7px;background:#0b1014;cursor:pointer}
+.exrow .lbl{font-size:11.5px;color:var(--mu2)}
+.asset details summary{color:var(--mu2);font-size:12px;cursor:pointer;list-style:none}
+.asset details summary:before{content:"▸ ";color:var(--mu2)}
+.asset details[open] summary:before{content:"▾ "}
+.asset details textarea{margin-top:6px;font-size:12px;min-height:54px}
+.asset .sexline{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mu2)}
+.asset .sexline select{width:auto;padding:3px 8px;font-size:12px}
+label.file{cursor:pointer;font-size:11.5px;color:#7aa2f7}
+label.file input{display:none}
+
+/* 自检 / 队列 */
+.ck{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #182029;font-size:12.5px}
+.ck .d{width:6px;height:6px;border-radius:50%;flex:0 0 6px}
+.ck.ok .d{background:var(--ac)}.ck.bad .d{background:var(--bad)}
+.ck.bad{color:#eda7a1}
+.ck .k{min-width:96px}.ck .h{color:var(--mu2);font-size:12px}
+.jrow{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #182029;font-size:12.5px}
+.jrow .id{color:var(--mu2);font-variant-numeric:tabular-nums;width:44px}
+.jrow .note{flex:1;min-width:0;color:#b9c4d2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jrow .t{color:var(--mu2);font-variant-numeric:tabular-nums}
+.logbox{height:340px;overflow:auto;font:11.5px/1.6 ui-monospace,Menlo,monospace;color:#7c8794;white-space:pre-wrap;background:#0b1014;border:1px solid var(--line);border-radius:8px;padding:10px}
+
+/* 成片 */
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:13px}
+.vcard{background:#0f141a;border:1px solid var(--line);border-radius:12px;padding:11px}
+.vcard .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.vcard .hd b{font-size:12.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vcard video{width:100%;max-height:400px;background:#06080a;border-radius:8px;display:block}
+.vcard .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+
+/* 底栏 / 抽屉 */
+.statusbar{position:fixed;left:0;right:0;bottom:0;height:40px;background:#0b0f13f2;border-top:1px solid var(--line);
+  backdrop-filter:blur(10px);display:flex;align-items:center;gap:12px;padding:0 18px;font-size:12px;color:var(--mu);z-index:15}
+.statusbar .run{display:flex;align-items:center;gap:6px;color:var(--wa);white-space:nowrap}
+.statusbar .last{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu2)}
+.drawer{position:fixed;left:0;right:0;bottom:40px;max-height:300px;overflow:auto;background:#0b0f13f7;
+  border-top:1px solid var(--line);padding:12px 18px 14px;display:none;z-index:14}
+.drawer.on{display:block}
+.chipj{font-size:11.5px;padding:2px 8px;border-radius:6px;border:1px solid var(--line);color:var(--mu);background:#0f141a;margin:0 4px 6px 0;display:inline-block}
+.chipj.running{color:var(--wa);border-color:#54402a}
+.chipj.queued{color:var(--cyan);border-color:#22485c}
+.chipj.done{color:var(--ac);border-color:#24513e}
+.chipj.error{color:var(--bad);border-color:#5a2f2d}
+.spin{display:inline-block;width:8px;height:8px;border-radius:50%;border:2px solid #e0a75c55;border-top-color:#e0a75c;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+.mask{position:fixed;inset:0;background:#000000b8;display:none;align-items:center;justify-content:center;z-index:30}
+.mask.on{display:flex}
+.dlg{background:#10161d;border:1px solid var(--line2);border-radius:14px;padding:20px;width:420px}
+.dlg h3{margin:0 0 12px;font-size:14px}
+.dlg label{display:block;font-size:12px;color:var(--mu);margin:10px 0 4px}
+.dlg .acts{display:flex;gap:8px;margin-top:16px}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#12212a;border:1px solid #317f9f;
+  color:#d9f6ff;padding:9px 16px;border-radius:9px;font-size:12.5px;opacity:0;transition:.22s;pointer-events:none;z-index:40}
+.toast.on{opacity:1}
+.toast.bad{background:#2f1816;border-color:#5a2f2d;color:#f3b8b3}
+.pane{display:none}.pane.on{display:block}
+@media(max-width:1100px){:root{--sb:0px} aside{transform:translateX(-100%)} .shell{margin-left:0}}
+</style>
+</head>
+<body>
+
+<aside>
+  <div class="brand"><div class="logo"></div><div><b>尼可短剧工场</b><span>NIKE STUDIO</span></div></div>
+  <div class="search"><span style="color:#5ac8f5">⌕</span><input id="q" placeholder="搜索剧集 / 章节 / 人物"><kbd>⌘K</kbd></div>
+
+  <div class="slabel"><span>核心短剧工坊</span></div>
+  <div class="snav">
+    <a href="#chapters" class="on" data-snav="chapters"><span class="ic">▣</span>章节管理</a>
+    <a href="#board" data-snav="board"><span class="ic">▤</span>分镜审查</a>
+    <a href="#cast" data-snav="cast"><span class="ic">◍</span>设定圣经</a>
+    <a href="#out" data-snav="out"><span class="ic">▶</span>成片母带</a>
+  </div>
+
+  <div class="slabel"><span>全部作品集</span><span id="bkCount"></span></div>
+  <div class="books" id="bookList"></div>
+
+  <div class="slabel"><span>运行日志</span><span id="logCount"></span></div>
+  <div class="slog" id="sideLog"></div>
+
+  <div class="slabel"><span>算力</span></div>
+  <div class="mini" id="sysBox">
+    <div class="row"><span>GPU</span><b id="gpuName">—</b></div>
+    <div class="row"><span>显存</span><b id="gpuMem">—</b></div>
+    <div class="bar"><i id="gpuBar" style="width:0%"></i></div>
+    <div class="row" style="margin-top:6px"><span>作业</span><b id="jobMini">—</b></div>
+    <div class="row"><span>磁盘剩余</span><b id="diskFree">—</b></div>
+  </div>
+
+  <div class="mini">
+    <div class="row"><span>模型</span><b id="mModel">—</b></div>
+    <div class="row"><span>出片规格</span><b>480×832 · 24fps</b></div>
+    <div class="row"><span>LLM</span><b id="mLLM" style="cursor:pointer" onclick="openCfg()">—</b></div>
+    <div class="row"><span>Q 群</span><b>315349021</b></div>
+  </div>
+</aside>
+
+<div class="shell">
+  <div class="crumb"><a href="#chapters">作品集</a><span class="sep">/</span><b id="crumbName">—</b>
+    <span class="grow"></span>
+    <span class="chip" id="crumbSpec">9:16 竖屏 · 5s/镜 · 原生音轨</span>
+  </div>
+
+  <div class="top">
+    <span class="chip b" id="topStatus">生成中</span>
+    <span class="chip" id="topModel">模型 Qwen 2.1</span>
+    <span class="chip">H3 出片 · i2v 锁首帧</span>
+    <span class="grow"></span>
+    <button class="gh" onclick="go('cast')">定妆台</button>
+    <button class="gh" onclick="epVideoAll()">批量出片</button>
+    <button class="gh" onclick="refresh(true)">刷新</button>
+  </div>
+
+  <div class="steps" id="steps"></div>
+
+  <div class="tabs">
+    <button data-t="chapters" class="on" onclick="go('chapters')">章节管理<span class="ct" id="tChapters"></span></button>
+    <button data-t="cast" onclick="go('cast')">设定圣经<span class="ct" id="tCast"></span></button>
+    <button data-t="props" onclick="go('props')">素材库<span class="ct" id="tProps"></span></button>
+    <button data-t="board" onclick="go('board')">分镜审查<span class="ct" id="tBoard"></span></button>
+    <button data-t="novel" onclick="go('novel')">小说库</button>
+    <button data-t="check" onclick="go('check')">自检</button>
+    <button data-t="out" onclick="go('out')">成片<span class="ct" id="tOut"></span></button>
+    <button data-t="task" onclick="go('task')">运行日志<span class="ct" id="tTask"></span></button>
+  </div>
+
+  <!-- 章节管理 -->
+  <div class="pane on" id="pane-chapters">
+    <div class="pan">
+      <div class="ttl">
+        <b id="chTitle">章节管理</b>
+        <span id="chSub">—</span>
+      </div>
+      <div class="fbar">
+        <button class="fchip on" data-f="all" onclick="setFilter('all')">全部 <b id="fAll">0</b></button>
+        <button class="fchip" data-f="done" onclick="setFilter('done')">已出片 <b id="fDone">0</b></button>
+        <button class="fchip" data-f="work" onclick="setFilter('work')">进行中 <b id="fWork">0</b></button>
+        <button class="fchip" data-f="raw" onclick="setFilter('raw')">未拆镜 <b id="fRaw">0</b></button>
+        <span class="grow"></span>
+        <div class="rng">区间勾选 第 <input type="text" id="r1" value="1"> ~ <input type="text" id="r2" value="6">
+          <button class="gh" onclick="rangePick()">勾选</button></div>
+        <button class="gh" onclick="pickAll()">全选本页</button>
+      </div>
+      <div class="fbar" style="margin-bottom:0">
+        <button class="pri" onclick="batchVideo()">批量追加出片</button>
+        <button onclick="batchFrame()">批量出首帧</button>
+        <button onclick="batchShots()">批量生成分镜</button>
+        <span class="hint" id="selInfo">未选择</span>
+        <span class="grow"></span>
+        <button class="gh" onclick="rangePick()">区间勾选</button>
+        <button class="gh" onclick="clearSel()">清空选择</button>
+      </div>
+    </div>
+    <div class="grid" id="epGrid"></div>
+  </div>
+
+  <!-- 分镜审查 -->
+  <div class="pane" id="pane-board">
+    <div class="ph" style="display:flex;align-items:flex-end;justify-content:space-between;margin:0 0 14px">
+      <div><h2 style="margin:0;font-size:17px">分镜审查</h2>
+        <p class="hint" style="margin:3px 0 0">改提示词立即生效；单镜可单独出首帧 / 出视频。首帧是成品上限。</p></div>
+    </div>
+    <div id="eps"></div>
+  </div>
+
+  <!-- 设定圣经 -->
+  <div class="pane" id="pane-cast">
+    <div class="pan">
+      <div class="ttl"><b>人物设定</b><span>参考图 = 四视图；锁定后不许换脸，出片按【入画】挂人</span></div>
+      <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
+        <input type="text" id="newName" placeholder="人物名" style="flex:0 0 150px">
+        <input type="text" id="newLook" placeholder="外形描述（发型/脸型/衣料/佩饰）" style="flex:1;min-width:200px">
+        <button class="pri" onclick="addAsset('character')">加人物</button>
+      </div>
+      <div class="hint" id="dupWarn" style="margin-top:9px"></div>
+    </div>
+    <div class="cards" id="castCards"></div>
+  </div>
+
+  <!-- 素材库 -->
+  <div class="pane" id="pane-props">
+    <div class="pan">
+      <div class="ttl"><b>场景 / 道具</b><span>道具单独出图、干净背景；文字类只画载体，字后期贴</span></div>
+      <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
+        <input type="text" id="pnName" placeholder="名称，如 婚书 / 堂上" style="flex:0 0 170px">
+        <input type="text" id="pnLook" placeholder="描述：材质、结构、光源" style="flex:1;min-width:200px">
+        <select id="pnKind" style="flex:0 0 96px"><option value="prop">道具</option><option value="scene">场景</option></select>
+        <button class="pri" onclick="addAssetFrom('pn')">添加</button>
+      </div>
+    </div>
+    <div class="cards" id="propCards"></div>
+  </div>
+
+  <!-- 小说库 -->
+  <div class="pane" id="pane-novel">
+    <div class="pan">
+      <div class="ttl"><b>入库</b><span>拆书按章 / 按剧情，不按字数机械切</span></div>
+      <input type="text" id="novelName" placeholder="小说名，如 修真界团宠">
+      <div style="margin:9px 0"><label class="file">选 txt / md 自动读入<input type="file" id="filePick" accept=".txt,.md"></label></div>
+      <textarea id="novelText" placeholder="或直接粘贴章节 / 整本" style="min-height:200px"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px"><button class="pri" onclick="addNovel()">入库</button>
+        <button class="gh" onclick="el('novelText').value=''">清空</button></div>
+    </div>
+    <div class="pan"><div class="ttl"><b>已入库</b></div><div id="novels"></div></div>
+  </div>
+
+  <!-- 自检 -->
+  <div class="pane" id="pane-check">
+    <div class="pan"><div class="ttl"><b>自检</b><span>拆书→字段→时长→镜间对账→定妆→锁定→场景底图→服装不撞</span></div></div>
+    <div id="checkList"></div>
+  </div>
+
+  <!-- 成片 -->
+  <div class="pane" id="pane-out">
+    <div class="pan"><div class="ttl"><b>成片母带</b><span id="outSub">—</span></div></div>
+    <div id="outsMerged"></div>
+    <div id="outsSingle"></div>
+  </div>
+
+  <!-- 运行日志 -->
+  <div class="pane" id="pane-task">
+    <div class="pan"><div class="ttl"><b>工作台作业</b><span id="jobCount"></span></div><div id="jobs2"></div></div>
+    <div class="pan"><div class="ttl"><b>渲染队列 8090</b></div><div id="agent"></div></div>
+    <div class="pan"><div class="ttl"><b>日志</b></div><div class="logbox" id="logFull"></div></div>
+  </div>
+</div>
+
+<div class="statusbar">
+  <span class="run" id="runNow"><span class="chip">空闲</span></span>
+  <span class="last" id="beat">刷新中…</span>
+  <button class="gh" onclick="el('drawer').classList.toggle('on')">日志</button>
+</div>
+<div class="drawer" id="drawer"><div id="jobs"></div><div class="logbox" id="log" style="height:190px"></div></div>
+<div class="toast" id="toast"></div>
+
+<div class="mask" id="mask"><div class="dlg">
+  <h3>LLM 通道（OpenAI 兼容）</h3>
+  <label>base_url</label><input type="text" id="cfgBase" placeholder="https://api.deepseek.com/v1">
+  <label>api_key</label><input type="password" id="cfgKey" placeholder="sk-...">
+  <label>model</label><input type="text" id="cfgModel" placeholder="deepseek-v4-pro">
+  <div class="acts"><button class="pri" onclick="saveCfg()">保存</button><button onclick="el('mask').classList.remove('on')">取消</button></div>
+  <div class="hint" style="margin-top:8px">写入容器 providers.json；不填则走本地规则兜底</div>
+</div></div>
+
+<script>
+let st=null, lastSig='', openEps={}, outAll=false, sys={}, flt='all', sel=new Set(), novelPick=null, qs='';
+window.onerror=(m,s,l)=>{ try{ el('beat').textContent='JS 错误：'+m+' @'+l; }catch(_){} };
+const el=id=>document.getElementById(id);
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const j=(u,d)=>fetch(u,d?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}:undefined).then(r=>r.json());
+const img=p=>p?`/api/file?p=${encodeURIComponent(p)}`:'';
+const pct=(a,b)=>b?Math.min(100,Math.round((a||0)*100/b)):0;
+const nowT=()=>new Date().toLocaleTimeString('zh-CN',{hour12:false});
+
+function go(t){
+  document.querySelectorAll('.tabs button').forEach(e=>e.classList.toggle('on', e.dataset.t===t));
+  document.querySelectorAll('.pane').forEach(e=>e.classList.toggle('on', e.id==='pane-'+t));
+  document.querySelectorAll('.snav a').forEach(e=>e.classList.toggle('on', e.dataset.snav===t));
+  if(t==='task'){ loadAgent(); if(st) el('logFull').textContent=logText(); }
+}
+el('q').oninput=e=>{ qs=e.target.value.trim(); renderChapters(); renderBoard(); };
+el('filePick').onchange=e=>{ const f=e.target.files[0]; if(!f)return; const r=new FileReader();
+  r.onload=()=>{ el('novelText').value=r.result; if(!el('novelName').value) el('novelName').value=f.name.replace(/\.\w+$/,''); }; r.readAsText(f); };
+
+/* 动作 */
+function addNovel(){ const name=el('novelName').value.trim()||'未命名小说', text=el('novelText').value;
+  if(!text.trim()) return toast('先贴内容',1);
+  j('/api/novel',{name,text}).then(r=>{ if(r.error) return toast(r.error,1); el('novelText').value=''; el('novelName').value=''; refresh(1); }); }
+function split(id){ toast('正在拆书…'); j('/api/split',{novel_id:id}).then(r=>{ if(r.error) toast(r.error,1); refresh(1); }); }
+function shots(id){ toast('正在生成分镜…'); j('/api/shots',{ep_id:id}).then(r=>{ if(r.error) toast(r.error,1); refresh(1); }); }
+function extract(id){ toast('正在提取资产…'); j('/api/extract',{ep_id:id}).then(r=>{ if(r.error) toast(r.error,1); refresh(1); }); }
+function epAuto(id){ if(!confirm('整集全自动：分镜→资产→定妆→首帧→出视频，耗时很长，确认？')) return;
+  j('/api/ep/auto',{ep_id:id}).then(r=>{ if(r.error) toast(r.error,1); else toast('已入队'); refresh(1); }); }
+function gen(id,mode){ j('/api/gen',{asset_id:id, mode}).then(r=>{ if(r.error) toast(r.error,1); else toast('已入队出图'); refresh(1); }); }
+function shotImg(eid,no){ j('/api/shot/img',{ep_id:eid, no}).then(r=>{ if(r.error) toast(r.error,1); else toast('镜 '+no+' 出首帧已入队'); refresh(1); }); }
+function saveShot(eid,no,t){ j('/api/shot/save',{ep_id:eid, no, prompt:t}).then(()=>toast('分镜已保存')); }
+function epShots(id){ return (st.shots||[]).filter(x=>x.ep_id===id); }
+function epVideo(id, silent){
+  const sh=epShots(id); if(!sh.length) return toast('先出分镜',1);
+  if(!silent && !confirm(`第 ${sh.length} 镜整集出片？i2v 逐镜锁首帧，约 ${Math.ceil(sh.length*2)} 分钟。`)) return;
+  j('/api/ep/video',{ep_id:id, mode:'i2v', fmt:'h3'}).then(r=>{ if(r.error) toast(r.error,1); else toast('已入队出片 #'+r.job); refresh(1); });
+}
+function shotVideo(eid,no){ j('/api/ep/video',{ep_id:eid, nos:[no], mode:'i2v', fmt:'h3'}).then(r=>{ if(r.error) toast(r.error,1); else toast('镜 '+no+' 入队出片 #'+r.job); refresh(1); }); }
+
+function addAsset(kind){ const name=el('newName').value.trim(); if(!name) return toast('填名字',1);
+  const nid=(st&&st.novels[0])?st.novels[0].id:null;
+  j('/api/asset',{kind,name,look:el('newLook').value, novel_id:nid}).then(()=>{ el('newName').value=''; el('newLook').value=''; refresh(1); }); }
+function addAssetFrom(p){ const name=el(p+'Name').value.trim(); if(!name) return toast('填名字',1);
+  const nid=(st&&st.novels[0])?st.novels[0].id:null;
+  j('/api/asset',{kind:el(p+'Kind').value,name,look:el(p+'Look').value, novel_id:nid}).then(()=>{ el(p+'Name').value=''; el(p+'Look').value=''; refresh(1); }); }
+function saveAsset(id,kind){ j('/api/asset',{id, kind, name:el('n'+id).value.trim(), look:el('l'+id)?el('l'+id).value:''}).then(()=>toast('已保存')); }
+function setSex(id){ j('/api/asset',{id, sex:el('x'+id).value}).then(()=>{ toast('已记下性别'); refresh(1); }); }
+function lockAsset(id,on){ j('/api/asset/lock',{id, locked:on}).then(r=>{ if(r.error) return toast('失败：'+r.error,1); toast(on?'已锁定':'已解锁'); refresh(1); }); }
+function unbind(id){ j('/api/asset',{id, ref:''}).then(()=>{ toast('已解绑参考图'); refresh(1); }); }
+function delAsset(id){ if(!confirm('删掉这个条目？')) return; j('/api/asset/del',{asset_id:id}).then(()=>refresh(1)); }
+function copyPath(p){ navigator.clipboard && navigator.clipboard.writeText(p).then(()=>toast('路径已复制')).catch(()=>toast('复制失败',1)); }
+function toggleEp(id){ openEps[id]=!openEps[id]; renderBoard(); }
+function toast(m,bad){ const t=el('toast'); t.textContent=m; t.classList.toggle('bad',!!bad); t.classList.add('on');
+  clearTimeout(window._tt); window._tt=setTimeout(()=>t.classList.remove('on'),2400); }
+function uploadRef(id,file){ if(!file)return; toast('上传中…'); const r=new FileReader();
+  r.onload=()=>{ j('/api/upload',{name:'ref', data:r.result, ext:(file.name.split('.').pop()||'png').toLowerCase()}).then(u=>{
+    if(u.error) return toast('上传失败：'+u.error,1);
+    j('/api/asset',{id, ref:u.path}).then(a=>{ if(a.error) return toast('绑定失败：'+a.error,1); toast('参考图已绑定'); refresh(1); });
+  }).catch(e=>toast('上传出错：'+e,1)); }; r.readAsDataURL(file); }
+function openCfg(){ el('mask').classList.add('on'); }
+function saveCfg(){ j('/api/llm',{base_url:el('cfgBase').value.trim(),api_key:el('cfgKey').value.trim(),model:el('cfgModel').value.trim()})
+  .then(r=>{ if(r.error) return toast(r.error,1); el('mask').classList.remove('on'); refresh(1); }); }
+
+/* 数据 */
+function refresh(force){ j('/api/state').then(s=>{
+  const sig=JSON.stringify([s.novels,s.eps,s.assets,s.shots,s.outs,s.jobs,s.llm,s.model,s.stats]);
+  if(!force && lastSig && sig===lastSig){ el('beat').textContent='刷新 '+nowT(); return; }
+  lastSig=sig; st=s; render();
+}).catch(e=>{ el('beat').textContent='状态请求失败：'+e; });
+  j('/api/sys').then(d=>{ sys=d||{}; renderSys(); }).catch(()=>{});
+}
+const logText=()=>(st&&st.log||[]).map(l=>l.ts.slice(11)+' '+l.msg).join('\n');
+
+function render(){
+  const s=st; if(!s) return;
+  [renderSteps,renderChapters,renderBoard,renderAssets,renderOuts,renderCheck,renderJobs,renderNovels,renderBooks,renderSys].forEach(f=>{ try{f();}catch(e){ err(e); } });
+  const run=s.jobs.filter(x=>x.status==='running'||x.status==='queued');
+  el('runNow').innerHTML=run.length?`<span class="spin"></span><span>#${run[0].id} ${run[0].kind}</span>`:'<span class="chip">空闲</span>';
+  el('beat').textContent=(s.log&&s.log[0]?s.log[0].msg:'')+'　·　刷新 '+nowT();
+  el('tChapters').textContent=(s.eps||[]).length;
+  el('tCast').textContent=(s.assets||[]).filter(a=>a.kind==='character').length;
+  el('tProps').textContent=(s.assets||[]).filter(a=>a.kind!=='character').length;
+  el('tBoard').textContent=(s.shots||[]).filter(x=>x.img).length+'/'+(s.shots||[]).length;
+  el('tOut').textContent=(s.outs||[]).filter(o=>o.merged).length;
+  el('tTask').textContent=(s.jobs||[]).filter(x=>x.status==='running').length;
+}
+function err(e){ try{ el('beat').textContent='渲染错：'+(e&&e.message||e); }catch(_){} }
+
+/* 流程四步 */
+function renderSteps(){
+  const s=st, g=s.stats||{}, eps=s.eps||[], shots=s.shots||[];
+  const splitDone=eps.filter(e=>e.shots_n>0).length;
+  const locks=(s.assets||[]).filter(a=>a.kind==='character'&&a.locked).length;
+  const chars=(s.assets||[]).filter(a=>a.kind==='character').length;
+  const frames=(g.shots_frame||0), shotAll=(g.shots||0), filmed=(g.shots_video||0);
+  const items=[
+    ['剧本与分镜',splitDone,eps.length,'集'],
+    ['角色场景定妆',locks,chars,'人'],
+    ['首帧',frames,shotAll,'镜'],
+    ['出片与母带',filmed,shotAll,'镜'],
+  ];
+  const hot=items.findIndex(x=>x[1]<x[2]);
+  el('steps').innerHTML=items.map(([n,a,b,u],i)=>{
+    const cls=i===hot?'on':(b&&a>=b?'done':'');
+    return `<div class="step ${cls}"><div class="no">${b&&a>=b?'✓':i+1}</div>${n}<span class="pg">${a}/${b} ${u}</span></div>`;
+  }).join('');
+}
+
+/* 章节卡 */
+function setFilter(f){ flt=f; document.querySelectorAll('.fchip').forEach(e=>e.classList.toggle('on',e.dataset.f===f)); renderChapters(); }
+function epState(e){
+  const n=e.shots_n||0, f=e.frames||0, v=e.filmed||0;
+  if(!n) return {k:'raw', t:'未拆镜', c:'wa'};
+  if(v>=n) return {k:'done', t:'完成 · '+v+'/'+n, c:''};
+  if(v>0) return {k:'work', t:'出片中 · '+v+'/'+n, c:'bl'};
+  if(f>=n) return {k:'work', t:'首帧齐 · '+f+'/'+n, c:'bl'};
+  if(f>0) return {k:'work', t:'出首帧 · '+f+'/'+n, c:'bl'};
+  return {k:'work', t:'待出片 · 0/'+n, c:'wa'};
+}
+function epMatch(e){
+  if(novelPick && e.novel_id!==novelPick) return false;
+  if(qs){ const t=(e.title||'')+''+(e.novel_name||'')+''+e.no; if(!t.includes(qs)) return false; }
+  return true;
+}
+function renderChapters(){
+  const s=st; if(!s) return;
+  let eps=(s.eps||[]).filter(epMatch);
+  const all=eps;
+  const cnt={all:all.length, done:0, work:0, raw:0};
+  all.forEach(e=>cnt[epState(e).k]++);
+  el('fAll').textContent=cnt.all; el('fDone').textContent=cnt.done; el('fWork').textContent=cnt.work; el('fRaw').textContent=cnt.raw;
+  if(flt!=='all') eps=eps.filter(e=>epState(e).k===flt);
+  const g=s.stats||{};
+  const bk=(s.novels||[]).find(n=>n.id===novelPick);
+  el('crumbName').textContent=bk?bk.name:'全部作品';
+  el('chTitle').textContent=bk?('章节管理 · '+bk.name):'章节管理';
+  el('chSub').textContent=`共 ${all.length} 集 · 已出片 ${cnt.done} 集 · 累计镜头 ${g.shots_video||0}/${g.shots||0} 镜（约 ${Math.round((g.shots_video||0)*5/60)} 分钟素材）`;
+  el('selInfo').textContent=sel.size?`已选 ${sel.size} 集`:'未选择';
+  el('epGrid').innerHTML=eps.map(e=>{
+    const v=epState(e), sh=epShots(e.id);
+    const thumb=(sh.find(x=>x.img)||{}).img||(sh.find(x=>x.vir)||{}).vir||'';
+    return `<div class="ecard ${sel.has(e.id)?'sel':''}" data-id="${e.id}">
+      <div class="tb" onclick="toggleEpSel(${e.id})">
+        ${thumb?`<img src="${img(thumb)}" loading="lazy">`:'<div class="none">暂无预览</div>'}
+        <div class="tg ${v.c}">${v.t}</div>
+        <div class="ck2"></div>
+      </div>
+      <div class="bd">
+        <div class="nm">第 ${e.no} 集 <span class="hint" style="font-weight:400">${esc(e.title||'')}</span></div>
+        <div class="sub">${e.novel_name?esc(e.novel_name)+' · ':''}${e.shots_n||0} 镜 · 首帧 ${e.frames||0} · 出片 ${e.filmed||0}</div>
+        <div class="acts">
+          <button class="w" onclick="epVideo(${e.id})">排队</button>
+          <button onclick="go('board');openEp(${e.id})">分镜</button>
+          <button onclick="shots(${e.id})">剧本</button>
+        </div>
+      </div></div>`;
+  }).join('')||'<div class="empty">还没有集，先去「小说库」拆书</div>';
+}
+function toggleEpSel(id){ sel.has(id)?sel.delete(id):sel.add(id); renderChapters(); }
+function clearSel(){ sel.clear(); renderChapters(); }
+function pickAll(){ (st.eps||[]).filter(epMatch).forEach(e=>sel.add(e.id)); renderChapters(); }
+function rangePick(){ const a=parseInt(el('r1').value||'1'), b=parseInt(el('r2').value||'1');
+  (st.eps||[]).filter(epMatch).forEach(e=>{ if(e.no>=a && e.no<=b) sel.add(e.id); }); renderChapters(); }
+function batchVideo(){ const ids=[...sel]; if(!ids.length) return toast('先勾选集',1);
+  if(!confirm(`批量出片 ${ids.length} 集（串行排队，耗时较长）？`)) return;
+  ids.forEach((id,i)=>j('/api/ep/video',{ep_id:id, mode:'i2v', fmt:'h3'}).then(()=>{}));
+  toast('已提交 '+ids.length+' 集'); refresh(1); }
+function batchFrame(){ const ids=[...sel]; if(!ids.length) return toast('先勾选集',1);
+  const nos=[]; ids.forEach(id=>epShots(id).filter(x=>!x.img).forEach(x=>nos.push([id,x.no])));
+  if(!nos.length) return toast('所选集首帧都齐了',1);
+  toast('提交 '+nos.length+' 镜首帧'); nos.forEach(([id,no])=>j('/api/shot/img',{ep_id:id,no}).then(()=>{})); refresh(1); }
+function batchShots(){ const ids=[...sel]; if(!ids.length) return toast('先勾选集',1);
+  ids.forEach(id=>j('/api/shots',{ep_id:id}).then(()=>{})); toast('已提交 '+ids.length+' 集分镜'); refresh(1); }
+function epVideoAll(){ const eps=(st.eps||[]).filter(e=>e.frames>0 && (e.filmed||0)<(e.shots_n||0));
+  if(!eps.length) return toast('没有可出片的集',1); sel=new Set(eps.map(e=>e.id)); renderChapters(); batchVideo(); }
+function openEp(id){ openEps[id]=true; renderBoard(); }
+
+/* 侧栏作品集 */
+function renderBooks(){
+  const ns=st.novels||[], eps=st.eps||[];
+  el('bkCount').textContent=ns.length+' 部';
+  el('bookList').innerHTML=`<a href="#chapters" class="${novelPick?'':'on'}" onclick="novelPick=null;renderChapters();renderBooks();">
+      <span style="color:#5ac8f5">◇</span><span class="nm">全部作品</span><span class="ct">${eps.length}</span></a>`+
+    ns.map(n=>{ const e=eps.filter(x=>x.novel_id===n.id);
+      return `<a href="#chapters" class="${novelPick===n.id?'on':''}" onclick="novelPick=${n.id};renderChapters();renderBooks();">
+        <span style="color:#7aa2f7">▤</span><span class="nm">${esc(n.name)}</span><span class="ct">${e.filter(x=>epState(x).k==='done').length}/${e.length}</span></a>`;
+    }).join('');
+}
+
+/* 侧栏日志/算力 */
+function renderSys(){
+  el('gpuName').textContent=(sys.gpu||'—').replace('NVIDIA GeForce ','');
+  el('gpuMem').textContent=sys.vram_total?`${(sys.vram_used/1024).toFixed(1)} / ${(sys.vram_total/1024).toFixed(1)} GB`:'—';
+  el('gpuBar').style.width=sys.vram_total?Math.round(sys.vram_used*100/sys.vram_total)+'%':'0%';
+  const jobs=(st&&st.jobs||[]); const run=jobs.filter(x=>x.status==='running').length, q=jobs.filter(x=>x.status==='queued').length;
+  el('jobMini').textContent=run+' 运行 / '+q+' 排队';
+  el('diskFree').textContent=sys.disk?sys.disk+' GB':'—';
+  if(st){ el('mModel').textContent=(st.model||'H3').slice(0,20); el('mLLM').textContent=st.llm?'已配置':'未配置';
+    el('mLLM').style.color=st.llm?'#3ad3a6':'#e6a95f';
+    el('sideLog').innerHTML=(st.log||[]).slice(0,9).map(l=>`<div>${l.ts.slice(11,16)} ${esc(l.msg)}</div>`).join('')||'<div>暂无</div>';
+    el('logCount').textContent=(st.jobs||[]).filter(x=>x.status==='running').length+' 进行中';
+    const eps=st.eps||[], g=st.stats||{};
+    el('topStatus').textContent=run?'生成中':'空闲';
+    el('topStatus').className='chip '+(run?'r':'g');
+  }
+}
+
+/* 分镜 */
+function renderBoard(){
+  const s=st, eps=(s.eps||[]).filter(epMatch);
+  if(!eps.length){ el('eps').innerHTML='<div class="pan"><div class="empty">还没有集</div></div>'; return; }
+  if(!Object.values(openEps).some(Boolean)){ const pick=eps.filter(e=>e.filmed>0).pop()||eps[0]; openEps[pick.id]=true; }
+  el('eps').innerHTML=eps.map(e=>{
+    const sh=s.shots.filter(x=>x.ep_id===e.id), fr=sh.filter(x=>x.img).length, vd=sh.filter(x=>x.vir).length, open=!!openEps[e.id];
+    return `<div class="epbox ${open?'open':''}">
+      <div class="ehead" onclick="toggleEp(${e.id})"><span class="caret">▸</span>
+        <div class="t"><b>第 ${e.no} 集 · ${esc(e.title)}</b><span class="sub">${sh.length} 镜 · 首帧 ${fr} · 出片 ${vd}</span></div>
+        <span class="badge ${vd===sh.length&&sh.length?'wa':(fr===sh.length&&sh.length?'ok':'')}">${vd===sh.length&&sh.length?'已出片':(fr===sh.length&&sh.length?'首帧齐':'进行中')}</span>
+        <span class="badge ${e.assets_done?'ok':''}">${e.assets_done?'资产已提取':'资产未提取'}</span>
+        <div class="acts" onclick="event.stopPropagation()">
+          <button class="gh" onclick="shots(${e.id})">生成分镜</button>
+          <button class="gh" onclick="extract(${e.id})">提取资产</button>
+          <button class="pri" onclick="epVideo(${e.id})">整集出片</button>
+        </div></div>
+      ${open?`<div class="ebody"><div class="shots">${sh.map(x=>shotCard(e,x)).join('')||'<div class="empty">还没有分镜</div>'}</div></div>`:''}
+    </div>`;
+  }).join('');
+}
+function shotCard(ep,x){
+  const done=!!x.vir, txt=(x.prompt||'')+(x.line||'');
+  const chars=(st.assets||[]).filter(a=>a.kind==='character'&&txt.includes(a.name));
+  const latest={}; chars.forEach(a=>{ if(!latest[a.name]||a.id>latest[a.name].id) latest[a.name]=a; });
+  const map=Object.values(latest).sort((a,b)=>a.id-b.id).slice(0,3).map((a,i)=>`image${i+2} ${a.name}`);
+  const refLine=map.length?`<div class="rmap">image1 场景 · ${map.join(' · ')}</div>`:`<div class="rmap">未点名人物，只挂场景</div>`;
+  return `<div class="scard ${done?'done':''}">
+    <div class="img">${x.img?`<img src="${img(x.img)}" loading="lazy">`:'无首帧'}${x.img?'<span class="fb">首帧</span>':''}</div>
+    <div class="bd"><div class="top">镜 ${x.no}<span class="badge">${x.dur||5}s</span><span class="badge ${done?'wa':''}">${done?'已出片':'未出片'}</span></div>
+      <div class="ln" title="${esc(x.line||'')}">${esc(x.line||'—')}</div>${refLine}
+      <textarea spellcheck="false" onchange="saveShot(${ep.id},${x.no},this.value)">${esc(x.prompt||'')}</textarea>
+      <div class="acts"><button onclick="shotImg(${ep.id},${x.no})">出首帧</button>
+        <button onclick="shotVideo(${ep.id},${x.no})">出视频</button>
+        ${x.img?`<button onclick="window.open('${img(x.img)}','_blank')">看图</button>`:''}
+        ${done?`<button onclick="window.open('${img(x.vir)}','_blank')">看片</button>`:''}</div></div></div>`;
+}
+
+/* 资产 */
+function renderAssets(){
+  const s=st;
+  el('castCards').innerHTML=s.assets.filter(a=>a.kind==='character').map(a=>card(a,'character')).join('')||'<div class="empty">还没有人物</div>';
+  el('propCards').innerHTML=s.assets.filter(a=>a.kind!=='character').map(a=>card(a,a.kind)).join('')||'<div class="empty">还没有场景 / 道具</div>';
+  const dups=((s.stats&&s.stats.dups)||[]).map(x=>String(x).replace(/^[^:：]*[:：]/,''));
+  el('dupWarn').innerHTML=dups.length?`<span class="badge bad">重名</span> ${dups.map(esc).join('、')} —— 出片取最新一条，建议删旧版`:'<span style="color:#4e5a68">同名检查通过</span>';
+}
+function card(a,kind){
+  const isChar=kind==='character', locked=!!a.locked, dis=locked?'disabled title="已锁定，先解锁"':'';
+  const owned=a.ref, pv=a.portrait, cv=a.card, sv=a.single;
+  const exprs=a0=>{ try{ return JSON.parse(a0.expr||'[]'); }catch(e){ return []; } };
+  return `<div class="asset">
+    <div class="hd"><input type="text" id="n${a.id}" value="${esc(a.name)}" onchange="saveAsset(${a.id},'${kind}')">
+      ${locked?'<span class="badge ok">已锁定</span>':''}</div>
+    ${isChar?`<div class="sexline">性别<select id="x${a.id}" onchange="setSex(${a.id})">
+      <option value="" ${a.sex?'':'selected'}>自动</option><option value="m" ${a.sex==='m'?'selected':''}>男</option>
+      <option value="f" ${a.sex==='f'?'selected':''}>女</option></select></div>`:''}
+    <div class="media"><div class="ref"><div class="box">${owned?`<img src="${img(owned)}" onclick="window.open('${img(owned)}','_blank')">`:'<span>素材<br>未上传</span>'}</div>
+      <div style="display:flex;gap:8px;justify-content:center;margin-top:5px">
+        <label class="file">${owned?'换':'上传'}<input type="file" accept="image/*" onchange="uploadRef(${a.id}, this.files[0])"></label>
+        ${owned?`<label class="file" onclick="unbind(${a.id})">解绑</label>`:''}</div></div>
+      <div class="gen ${isChar?'':'one'}">${isChar?`
+        <div class="cell"><div class="box">${pv?`<img src="${img(pv)}" onclick="window.open('${img(pv)}','_blank')">`:'<span>未出</span>'}</div><div class="lb">定妆</div></div>
+        <div class="cell"><div class="box">${cv?`<img src="${img(cv)}" onclick="window.open('${img(cv)}','_blank')">`:'<span>未出</span>'}</div><div class="lb">四视图·参考</div></div>`
+        :`<div class="cell"><div class="box">${sv?`<img src="${img(sv)}" onclick="window.open('${img(sv)}','_blank')">`:'<span>未出</span>'}</div><div class="lb">单图</div></div>`}</div></div>
+    ${isChar&&exprs(a).length?`<div class="exrow"><span class="lbl">表情</span>${exprs(a).map(p=>`<img src="${img(p)}" onclick="window.open('${img(p)}','_blank')">`).join('')}</div>`:''}
+    <div class="acts">${isChar?`<button onclick="gen(${a.id},'portrait')" ${dis}>出定妆</button>
+      <button onclick="gen(${a.id},'card')" ${dis}>出四视图</button>
+      <button onclick="gen(${a.id},'expr')" ${dis}>出表情</button>`
+      :`<button onclick="gen(${a.id},'single')" ${dis}>出单图</button>`}
+      ${isChar?`<button onclick="lockAsset(${a.id},${locked?0:1})">${locked?'解锁':'锁定'}</button>`:''}
+      <button onclick="delAsset(${a.id})" style="margin-left:auto">删</button></div>
+    <details><summary>外形描述</summary><textarea id="l${a.id}" onchange="saveAsset(${a.id},'${kind}')" placeholder="发型、脸型、衣料、佩饰…">${esc(a.look)}</textarea></details></div>`;
+}
+
+/* 成片 */
+function renderOuts(){
+  const s=st, outs=s.outs||[];
+  el('outSub').textContent=`${outs.filter(o=>o.merged).length} 条整集片 · ${outs.filter(o=>!o.merged).length} 条单镜片`;
+  const vcard=o=>`<div class="vcard"><div class="hd"><b>${esc(o.ep)} · ${esc(o.file||'')}</b><span class="badge">${o.mb?o.mb+'MB':''}</span></div>
+    <video controls preload="metadata" src="${img(o.path)}"></video>
+    <div class="acts"><button onclick="window.open('${img(o.path)}','_blank')">新窗口</button>
+      <button onclick="copyPath('${esc(o.path)}')">复制路径</button></div></div>`;
+  const m=outs.filter(o=>o.merged), sg=outs.filter(o=>!o.merged), sgShow=outAll?sg:sg.slice(0,8);
+  el('outsMerged').innerHTML=`<div class="pan"><div class="ttl"><b>整集成片</b><span>${m.length} 条</span></div>
+    <div class="vgrid">${m.map(vcard).join('')||'<div class="empty">还没有整集成片</div>'}</div></div>`;
+  el('outsSingle').innerHTML=`<div class="pan"><div class="ttl"><b>单镜片段</b><span>${sg.length} 条</span></div>
+    <div class="vgrid">${sgShow.map(vcard).join('')||'<div class="empty">还没有单镜片段</div>'}</div>
+    ${sg.length>8?`<div style="text-align:center;margin-top:12px"><button onclick="outAll=!outAll;renderOuts()">${outAll?'收起':'还有 '+(sg.length-8)+' 条，展开全部'}</button></div>`:''}</div>`;
+}
+
+/* 自检 */
+function checkEp(id){ j('/api/check',{ep_id:id}).then(r=>{ const box=el('ck'+id); if(!box) return;
+  box.innerHTML=r.items.map(x=>`<div class="ck ${x.ok?'ok':'bad'}"><span class="d"></span><span class="k">${x.k}</span><span class="h">${esc(x.hint)}</span></div>`).join(''); }); }
+function renderCheck(){
+  const s=st;
+  el('checkList').innerHTML=s.eps.length?s.eps.map(e=>`<div class="pan">
+    <div class="ttl"><b>第 ${e.no} 集 · ${esc(e.title)}</b>
+      <span><button class="gh" onclick="checkEp(${e.id})">重新自检</button>
+      <button class="gh" onclick="epAuto(${e.id})">整集全自动</button></span></div>
+    <div id="ck${e.id}"><span class="hint">自检中…</span></div></div>`).join(''):'<div class="pan"><div class="empty">还没有集</div></div>';
+  s.eps.forEach(e=>checkEp(e.id));
+}
+
+/* 任务 */
+function renderJobs(){
+  const s=st, jobs=s.jobs||[];
+  el('jobCount').textContent=`${jobs.filter(x=>x.status==='running').length} 运行 · ${jobs.filter(x=>x.status==='error').length} 失败 · 共 ${jobs.length}`;
+  el('jobs2').innerHTML=jobs.length?jobs.slice(0,40).map(x=>`<div class="jrow"><span class="id">#${x.id}</span>
+    <span class="badge ${x.status==='running'?'wa':(x.status==='error'?'bad':(x.status==='done'?'ok':'bl'))}">${x.status}</span>
+    <span class="note" title="${esc(x.note||'')}">${esc(x.note||'')}</span>
+    <span class="t">${esc((x.updated||x.created||'').slice(11))}</span></div>`).join(''):'<div class="empty">还没有作业</div>';
+  el('jobs').innerHTML=jobs.slice(0,16).map(x=>`<span class="chipj ${x.status}">#${x.id} ${x.kind}</span>`).join('');
+  el('log').textContent=logText();
+  if(el('pane-task').classList.contains('on')) el('logFull').textContent=logText();
+}
+function renderNovels(){
+  el('novels').innerHTML=(st.novels||[]).map(n=>`<div class="jrow">
+    <div style="flex:1;min-width:0"><b>${esc(n.name)}</b>
+      <div class="hint">#${n.id} · ${n.chars} 字 · ${n.chapters?n.chapters+' 章':'无章节'}</div></div>
+    <button class="pri" onclick="split(${n.id})">拆分为集</button></div>`).join('')||'<div class="empty">还没有小说</div>';
+}
+function loadAgent(){ j('/api/agent').then(d=>{ el('agent').innerHTML=(d.tasks||[]).slice(0,12).map(t=>`<div class="jrow"><span class="id">j${t.job}</span>
+  <span class="note">镜 ${t.shot} · ${t.status} · ${t.secs||0}s ${esc(t.err||'')}</span></div>`).join('')||'<div class="empty">队列空闲</div>'; }).catch(()=>{}); }
+
+refresh(1); setInterval(()=>refresh(), 2500); setInterval(loadAgent, 6000); loadAgent();
+const t0=(location.hash||'').replace('#',''); if(t0) go(t0);
+window.addEventListener('hashchange',()=>go((location.hash||'').replace('#','')||'chapters'));
+</script>
+</body>
+</html>

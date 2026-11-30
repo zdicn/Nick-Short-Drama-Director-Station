@@ -1,0 +1,15 @@
+# 容器连接与密钥，别进仓库
+config.json
+providers.json
+agent/providers.json
+
+# 产物
+out/
+*.mp4
+*.wav
+*.db
+*.log
+
+# Python
+__pycache__/
+*.pyc

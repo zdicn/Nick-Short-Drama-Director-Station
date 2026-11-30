@@ -1,0 +1,9 @@
+{
+  "_说明": "复制成 config.json 后填入，config.json 已在 .gitignore 中，不会进仓库",
+  "host": "<容器ID>.ssh.x-gpu.com",
+  "port": 22222,
+  "user": "root",
+  "password": "<你的容器 SSH 密码>",
+  "base_url": "https://<容器ID>-8188.container.x-gpu.com",
+  "studio_url": "https://<容器ID>-8095.container.x-gpu.com"
+}
