@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from settings import CFG as _CFG
 import prompts as P
+import nike_profile as PROJ
 
 ROOT = _CFG["paths"]["root"]
 DB = ROOT + "/studio.db"
@@ -78,6 +79,9 @@ def init_db():
         con.execute("ALTER TABLE assets ADD COLUMN locked_at TEXT DEFAULT ''")
     if "sex" not in have:
         con.execute("ALTER TABLE assets ADD COLUMN sex TEXT DEFAULT ''")
+    for c in ("voice", "voice_text"):
+        if c not in have:
+            con.execute("ALTER TABLE assets ADD COLUMN %s TEXT DEFAULT ''" % c)
     if "expr" not in have:
         con.execute("ALTER TABLE assets ADD COLUMN expr TEXT DEFAULT ''")
     have = {r[1] for r in con.execute("PRAGMA table_info(novels)")}
@@ -90,6 +94,8 @@ def init_db():
     have = {r[1] for r in con.execute("PRAGMA table_info(shots)")}
     if "h3" not in have:
         con.execute("ALTER TABLE shots ADD COLUMN h3 TEXT DEFAULT ''")
+    if "lines" not in have:
+        con.execute("ALTER TABLE shots ADD COLUMN lines TEXT DEFAULT ''")
     have = {r[1] for r in con.execute("PRAGMA table_info(eps)")}
     if "board" not in have:
         con.execute("ALTER TABLE eps ADD COLUMN board TEXT DEFAULT ''")
@@ -627,15 +633,23 @@ def _slots_from_plan(plan, ep_no, text, cast):
         seg.append("【画面内容】" + body)
         seg.append("【入画】" + (cast0 or "空镜，无人"))
         seg.append("【动作节拍】" + (beat or "单镜只做一个主动作"))
+        spk = (row.get("speaker") or "").strip()
+        if line and spk:
+            seg.append("【说话人】" + spk)
         if line:
             seg.append("【台词】角色正在说：“%s”" % line)
+        frame = re.sub(r"[；\n]+", "，", (row.get("frame") or "").strip())
+        if frame:
+            seg.append("【构图】" + frame)
         if prop:
             seg.append("【道具】" + prop)
         if end:
             seg.append("【结束锁定】" + end)
         seg.append("【转场】" + (row.get("trans") or ("黑场" if i == len(plan[:12]) else "切")))
         pr = "；".join(seg)
-        out.append({"no": i, "dur": int(round(dur)), "speaker": None, "line": line, "prompt": pr,
+        out.append({"no": i, "dur": int(round(dur)), "speaker": spk or None, "line": line,
+                    "lines": json.dumps(row.get("lines") or [], ensure_ascii=False) if (row.get("lines") or []) else "",
+                    "prompt": pr,
                     "h3": _h3_of(i, row.get("stage") or "", size, move, ang, body, line, prop,
                                  start, end, dur, cast)})
     return out
@@ -735,10 +749,13 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
               "不写'气氛紧张''互相对视'这类看不出画面的空话；不写 Commentary、不写解释；"
               "台词逐字取自原文，一个字都不许改。")
     usr = (
-        "把下面这一集拆成恰好 12 镜，覆盖：钩子(1)→建立(2-5)→激化(6-8)→反转(9-10)→卡点(11-12)。\n"
+        "把下面这一集拆成恰好 %d 镜，段位按情绪曲线排：%s。\n"
         "输出 {\"shots\":[{\"no\":1,\"stage\":\"钩子|建立|激化|反转|卡点\",\"dur\":3.5-5 的数字,"
         "\"size\":\"大特写|特写|近景|中景|过肩|全景\",\"move\":\"缓推|固定|手持轻微晃动|横移|拉|摇\","
         "\"angle\":\"平视|俯拍|略仰|正打|反打|过肩|视线对齐\","
+        "\"frame\":\"这一镜的英文构图句（one line，例如 'close-up, her hand and the paper fill the lower half, face soft in background'），不写身份与衣色\","
+        "\"speaker\":\"本镜说话人，必须是 cast 里的名字；line 非空必填，没人说话留空\","
+        "\"lines\":\"[{\"speaker\":\"名字\",\"line\":\"原文台词\"}]，一镜两人对话时用，最多 3 句；单人只写 line 就留空数组\","
         "\"start\":\"本镜第 0 秒，入画那个人身上的具体状态（姿势/手在哪/视线朝哪），一句话\","
         "\"body\":\"30-60字，只写这一镜里发生的唯一一个主动作和看得见的东西\","
         "\"cast\":\"本镜真正入画的人，只能从【可用人物】里挑，最多 2 个；人物不在画里就留空字符串\","
@@ -754,7 +771,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
         "5) 第 12 镜停在悬念，动作悬停后切黑；\n"
         "6) 场景限定在同一处连续空间（堂内/廊下/门口），不要跳场。\n"
         "可用人物：%s；本集主道具：%s。\n\n上一集结尾（若有，只用于衔接情绪，不要照抄句子）：%s\n\n本集剧情：\n%s"
-        % ("、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000])
+        % (int(PROJ.P.get("shots_per_ep") or 12), "→".join(PROJ.P.get("stages") or []), "、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000])
     )
     data = llm_json(sysmsg, usr)
     rows = [r for r in (data.get("shots") or []) if isinstance(r, dict) and r.get("body")]
@@ -769,6 +786,19 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
         if st and not any(n in st for n in keep):
             st = ""                          # 起始状态的主语不是本镜入画的人 → 丢弃
         r["start"] = st
+        # 说话人必须在 cast 内；多句里的每句也校验
+        sp0 = (r.get("speaker") or "").strip()
+        r["speaker"] = sp0 if sp0 in keep else ""
+        if r["line"] and not r["speaker"]:
+            r["line"] = ""              # 没人认领的台词不入镜，避免乱绑音色
+        dl, keep2 = [], []
+        for d in (r.get("lines") or []):
+            if not isinstance(d, dict):
+                continue
+            who, txt = (d.get("speaker") or "").strip(), (d.get("line") or "").strip().strip("「」“”")
+            if who in keep and txt and txt in text:
+                keep2.append({"speaker": who, "line": txt})
+        r["lines"] = keep2 if len(keep2) > 1 else []
         ok.append(r)
     return ok
 
@@ -784,7 +814,7 @@ def do_shots(jid, eid):
     names = [r["name"] for r in con.execute(
         "SELECT name FROM assets WHERE kind='character' AND novel_id=?", (ep["novel_id"],)).fetchall()]
     names.sort(key=lambda x: ep["text"].find(x) if ep["text"].find(x) >= 0 else 9999)
-    cast = names[:2]
+    cast = names[:int(PROJ.P.get("cast_max") or 3)]
     props = [p for p in PROP_N if p in ep["text"]]
     con.close()
     plan, how = [], "规则"
@@ -801,9 +831,9 @@ def do_shots(jid, eid):
     con.execute("UPDATE eps SET shots=? WHERE id=?", (json.dumps(shots, ensure_ascii=False), eid))
     con.execute("DELETE FROM shots WHERE ep_id=?", (eid,))
     for s in shots:
-        con.execute("INSERT INTO shots(ep_id,no,dur,speaker,line,prompt,h3,updated) VALUES(?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO shots(ep_id,no,dur,speaker,line,prompt,h3,lines,updated) VALUES(?,?,?,?,?,?,?,?,?)",
                     (eid, s.get("no"), s.get("dur", 5), s.get("speaker") or "", s.get("line") or "",
-                     s.get("prompt") or "", s.get("h3") or "", now()))
+                     s.get("prompt") or "", s.get("h3") or "", s.get("lines") or "", now()))
     con.commit()
     con.close()
     log("第 %d 集分镜 %d 镜（%s）" % (ep["no"], len(shots), how))
@@ -820,9 +850,7 @@ NAME_STOP = set("的了着在是不和与也就都又还便却么这那有没很
 SCENE_BAD = ("她", "他", "着", "了", "在", "往", "朝", "把", "又", "便", "却", "站", "走", "看", "抬", "点",
              "家", "回", "进", "出", "这", "那", "按", "拍", "带", "拿", "打", "开", "查", "抄", "翻",
              "推", "拉", "收", "盖", "塞", "坐", "蹲", "靠", "躺", "盯", "望")
-PROP_N = ("婚书", "字据", "账簿", "账页", "账本", "田契", "玉扳指", "扳指", "茶盏", "玉佩", "剑",
-          "刀", "药", "信", "簪", "伞", "钥匙", "铜镜", "卷轴", "令牌", "樟木箱", "镇纸", "笔墨",
-          "银两", "灯笼", "印")
+PROP_N = tuple(PROJ.P.get("props") or ())
 
 
 MALE_ROLE = ("管家", "少爷", "公子", "护卫", "侍卫", "王爷", "掌柜", "师父", "将军", "陛下", "公公", "小厮")
@@ -1048,11 +1076,11 @@ ANGLES = ["机位：正面中轴线，%s 面向镜头",
           "机位：略高俯拍，%s 位于画面左三分之一",
           "机位：平视正打，%s 视线朝画面右侧",
           "机位：近距平视，%s 占画面三分之二"]
-STYLE = P.STYLE
+STYLE = PROJ.P.get("style_prompt") or P.STYLE
 
 # 中式厅堂的"匾额/立轴/字画"是模型的强先验：场景名一提"正堂"，背景就自己挂一幅带字立轴，
 # 到 i2v 会被逐帧放大成竖排"字幕"（实测镜9）。出图前一律从场景描述与画面内容里抹掉这些词。
-SCENE_JUNK = re.compile(r"(中堂悬[^，。；]*匾额|悬[^，。；]*匾额|匾额|书法立轴|水墨山水立轴|山水立轴|立轴|字画|对联|题字|书法)")
+SCENE_JUNK = re.compile("|".join(re.escape(w) for w in (PROJ.P.get("set_dressing") or ["匾额", "立轴"])))
 
 
 def clean_scene(t):
@@ -1098,7 +1126,7 @@ def shot_image(eid, no):
     ep = con.execute("SELECT * FROM eps WHERE id=?", (eid,)).fetchone()
     s = con.execute("SELECT * FROM shots WHERE ep_id=? AND no=?", (eid, no)).fetchone()
     chars = [dict(c) for c in con.execute(
-        "SELECT id,name,portrait,card,ref,expr,locked,look,sex FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC, id",
+        "SELECT id,name,portrait,card,ref,expr,locked,look,sex,voice,voice_text FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC, id",
         (ep["novel_id"],))]
     scen = [dict(c) for c in con.execute(
         "SELECT name,look,single FROM assets WHERE kind='scene' AND novel_id=? ORDER BY id",
@@ -1119,19 +1147,17 @@ def shot_image(eid, no):
     names = [c for c in chars if c["name"] in in_] if in_ else [c for c in chars if c["name"] in txt]
     if in_ and not names:
         nobody = True
-    pick = names[:2]
+    pick = names[:int(PROJ.P.get("cast_max") or 3)]
     prev_img = prev["img"] if prev and prev["img"] and os.path.exists(prev["img"]) else ""
     # 场景按本镜文字挑最合适的一张底图（以前固定取第一张，会把整集都画进同一个院子）
     sc = None
     for c in scen:
-        key = re.sub(r"^(周家|苏家|顾家|李家)", "", c["name"] or "").strip()
+        key = re.sub(r"^(%s)" % "|".join(PROJ.P.get("scene_prefix") or []), "", c["name"] or "").strip() if PROJ.P.get("scene_prefix") else (c["name"] or "").strip()
         if key and key in txt:
             sc = c
             break
     if sc is None and scen:
-        RULES = [(r"廊|门环|门框|门外|廊下|檐", r"廊|檐"),
-                 (r"堂|桌|椅|案|厅", r"堂|厅"),
-                 (r"院|箱|墙|墙根", r"院")]
+        RULES = [(a, b) for a, b in (PROJ.P.get("scene_rules") or [])]
         for shot_re, scene_re in RULES:
             if re.search(shot_re, txt):
                 for c in scen:
@@ -1318,6 +1344,21 @@ H3_CLIP = _V["clip"]
 H3_VVAE = _V["vae_video"]
 H3_AVAE = _V["vae_audio"]
 H3_W, H3_H, H3_FPS = int(_V["width"]), int(_V["height"]), int(_V["fps"])
+
+TTS_URL = os.getenv("NDS_TTS", (_CFG.get("services") or {}).get("tts", "http://127.0.0.1:8182"))
+VOICE_DIR = os.path.join(ROOT, "voices", "ref")
+
+
+def tts_synth(text, ref_wav, ref_text="", name="v", speed=1.0):
+    """按角色音色合成一句台词，返回 (wav 路径, 时长)。音色 = 角色的参考音频，不是全局默认。"""
+    payload = json.dumps({"text": text, "ref_wav": ref_wav, "ref_text": ref_text,
+                          "speed": speed, "name": name}, ensure_ascii=False).encode()
+    req = urllib.request.Request(TTS_URL + "/tts", data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=900) as r:
+        d = json.loads(r.read().decode())
+    if not d.get("ok"):
+        raise RuntimeError("TTS 失败: %s" % d)
+    return d["path"], float(d.get("dur") or 0.0)
 VIDDIR = os.path.join("/root/ComfyUI", _CFG["paths"]["comfy_output"])
 
 
@@ -1348,7 +1389,7 @@ def idblock(c):
     return "保持同一角色：%s，%s，%s。不得改变脸型、发式、衣色与配饰" % (c["name"], role, cut or "外形以参考图为准")
 
 
-def video_prompt_official(s, blocks, scene_name=""):
+def video_prompt_official(s, blocks, scene_name="", audio_note="", dialogue=False, n_audio=1):
     """按官方 r2v / 多帧参考模板的组织：subject_definitions → detailed_description([Shot N]) → soundscape → music。
     blocks: [(角色dict, 脸图编号, 四视图编号)]，编号即 <Picture N> 的 N；场景固定 <Picture 1>。"""
     f = _fields(s["prompt"] or "")
@@ -1370,6 +1411,8 @@ def video_prompt_official(s, blocks, scene_name=""):
                      % (k, c["name"], left, role, (c.get("look") or "").replace("\n", " ")[:110]))
         lines.append("<Picture %d> is the four-view turnaround of <Subject %d>，same costume and palette。"
                      % (right, k))
+    if audio_note:
+        lines.append(audio_note)
     lines.append("")
     lines.append("detailed_description:")
     lines.append("[Shot 1] At 00:00.000，%s" % (body if body.endswith(("。", "，", "；")) else body + "。"))
@@ -1378,12 +1421,28 @@ def video_prompt_official(s, blocks, scene_name=""):
         if k in ang:
             # "过肩"会让模型在画面前景凭空补一个人的肩背，且衣色随机（实测镜5 出现粉衣陌生人）
             ang = ang.replace(k, v)
-    lines.append("%s，%s，运镜%s。" % (size, ang, move))
+    size_en = P.SHOT_EN.get(size, "medium shot")
+    ang_en = P.ANGLE_EN.get(ang, ang)
+    for k, v in P.ANGLE_EN.items():
+        if k in ang:
+            ang_en = v
+            break
+    move_en = P.MOVE_EN.get(move, "static camera")
+    frame_llm = (f.get("构图") or "").strip()
+    lines.append("Composition: %s，%s，%s。" % (size_en, ang_en, move_en))
+    if frame_llm:
+        lines.append(frame_llm if frame_llm.endswith(".") else frame_llm + ".")
+    lines.append(P.FRAME_LOCK)
     # 功能句一律英文：中文里的"不切镜""不加字"会被模型当作字幕画上去（实测烧字）
     lines.append(P.VIDEO_RULES)
     lines.append("")
-    lines.append(P.SOUNDSCAPE)
-    lines.append(P.MUSIC)
+    if dialogue:
+        aud_lbl = "、".join("<Audio %d>" % (k + 1) for k in range(max(1, n_audio)))
+        lines.append("overall_soundscape: 只有 %s 的人物对白原声，环境底噪压到极轻，无旁人说话。" % aud_lbl)
+        lines.append("non_diegetic_music: 无")
+    else:
+        lines.append(P.SOUNDSCAPE)
+        lines.append(P.MUSIC)
     neg = P.VIDEO_NEG
     if not blocks:
         neg += ", no people, no hands"
@@ -1424,7 +1483,6 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
     groups, total = {}, 0
     for i, s in enumerate(shots):
         dur = min(max(float(s["dur"] or 4.0), 4.0), 5.0)
-        total += snap_frames(dur)
         gid = "g%d" % i
         f0 = _fields(s["prompt"] or "")
         if use_r2v:
@@ -1468,16 +1526,55 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
                 nid = "r%d_%d" % (i, k)
                 g[nid] = {"class_type": "LoadImage", "inputs": {"image": p}}
                 rmap["ref_image_%d" % k] = [nid, 0]
-            pr = (video_prompt_official(s, blocks, scene_name) if fmt == "h3"
+            # 本镜对白：一句一轨，最多 3 句（官方 ref_audios 上限），按顺序交替开口
+            dl = []
+            try:
+                dl = [d for d in (json.loads(s.get("lines") or "[]") or []) if (d.get("line") or "").strip()]
+            except Exception:
+                dl = []
+            if not dl and (s.get("speaker") or "").strip() and (s.get("line") or "").strip():
+                dl = [{"speaker": s["speaker"], "line": s["line"]}]
+            amap, notes, adurs, unbound = {}, [], [], []
+            for j, d in enumerate(dl[:3]):
+                spk = (d.get("speaker") or "").strip()
+                cand = [c for c in chars if c["name"] == spk and (c.get("voice") or "")
+                        and os.path.exists(c["voice"])]
+                vc = max(cand, key=lambda x: x["id"]) if cand else None
+                if not vc:
+                    unbound.append(spk or "?")
+                    continue
+                wav, adur = tts_synth(d["line"].strip(), vc["voice"], vc.get("voice_text") or "",
+                                      "e%02d_s%02d_%d" % (ep["no"], s["no"], j))
+                adurs.append(adur)
+                aud = "a%d_%d" % (i, j)
+                g[aud] = {"class_type": "LoadAudio", "inputs": {"audio": to_input(wav)}}
+                amap["ref_audio_%d" % j] = [aud, 0]
+                subj = next((k for k, b in enumerate(blocks, 1) if b[0]["name"] == spk), None)
+                notes.append("<Audio %d> is the live voice track of <Subject %s>，第 %d 句台词原声，口型逐字对齐这一轨声音。" % (j + 1, subj or "speaker", j + 1))
+            audio_note = ""
+            if amap:
+                if unbound:
+                    log("镜 %d 说话人 %s 未绑音色，这几句没有声音" % (s["no"], "、".join(unbound)))
+                audio_note = "\n".join(notes)
+                if len(amap) > 1:
+                    audio_note = audio_note + "\n多句对白按顺序交替开口：前一句说完后一句才张嘴，两人不重叠、不抢话，各自嘴动与自己的那一轨对齐。"
+                need = sum(adurs)
+                if need > 4.9:
+                    log("镜 %d 台词合计 %.2fs 超 5 秒，按官方口径要拆镜" % (s["no"], need))
+                lo, hi = (PROJ.P.get("shot_sec") or [3.0, 5.0])[:2]
+                dur = round(snap_frames(min(max(need + 0.2, lo), hi)) / float(H3_FPS), 3)
+            pr = (video_prompt_official(s, blocks, scene_name, audio_note=audio_note,
+                                        dialogue=bool(amap), n_audio=len(amap)) if fmt == "h3"
                   else video_prompt(s, idblocks, scene_name))
             try:
                 open(os.path.join(ROOT, "tmp", "last_prompt.txt"), "w").write(pr)
             except Exception:
                 pass
             g[gid] = {"class_type": "MiniMaxH3DirectorGroupReferenceToVideo",
-                      "inputs": {"prompt": pr,
-                                 "duration_sec": dur,
-                                 "ref_image_size": "match", "ref_images": rmap}}
+                      "inputs": dict({"prompt": pr,
+                                      "duration_sec": dur,
+                                      "ref_image_size": "match", "ref_images": rmap},
+                                     **({"ref_audios": amap} if amap else {}))}
         else:
             # i2v：首帧已经锁死画面，提示词只补"这个人是谁 + 这五秒做什么"
             lid = "l%d" % i
@@ -1507,6 +1604,7 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
             g[gid] = {"class_type": "MiniMaxH3DirectorGroupImageToVideo",
                       "inputs": {"prompt": pr, "duration_sec": dur, "first_frame": [lid, 0]}}
         groups["groups.group_%d" % i] = [gid, 0]
+        total += snap_frames(dur)
     g["150"] = {"class_type": "MiniMaxH3DirectorGroupsCombine", "inputs": groups}
     g["5"] = {"class_type": "MiniMaxH3Director", "inputs": {
         "model": ["28", 0], "video_vae": ["3", 0], "audio_vae": ["4", 0], "clip": ["2", 0],
@@ -1549,7 +1647,7 @@ def render_ep_video(eid, nos=None, mode="auto", jid=None, use_expr=True, fmt="v4
     all_shots = [dict(r) for r in con.execute(
         "SELECT * FROM shots WHERE ep_id=? ORDER BY no", (eid,))]
     chars = [dict(c) for c in con.execute(
-        "SELECT id,name,portrait,card,ref,expr,locked,look,sex FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC, id",
+        "SELECT id,name,portrait,card,ref,expr,locked,look,sex,voice,voice_text FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC, id",
         (ep["novel_id"],))]
     scen = [dict(c) for c in con.execute(
         "SELECT name,look,single FROM assets WHERE kind='scene' AND novel_id=? ORDER BY id", (ep["novel_id"],))]
@@ -1638,6 +1736,15 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, page(), "text/html; charset=utf-8")
         if p.path == "/api/state":
             return self._send(200, self.state())
+        if p.path == "/api/voices":
+            out = []
+            if os.path.isdir(VOICE_DIR):
+                for f in sorted(os.listdir(VOICE_DIR)):
+                    if f.lower().endswith(".wav"):
+                        fp = os.path.join(VOICE_DIR, f)
+                        out.append({"name": os.path.splitext(f)[0], "path": fp,
+                                    "size": os.path.getsize(fp)})
+            return self._send(200, {"voices": out})
         if p.path == "/api/ep":
             eid = int(urllib.parse.parse_qs(p.query).get("id", ["0"])[0])
             con = db()
@@ -1737,6 +1844,14 @@ class H(BaseHTTPRequestHandler):
                 con.close()
                 log("人物 %s 锁定" % body["id"] if locked else "人物 %s 解锁" % body["id"])
                 return self._send(200, {"ok": True, "locked": locked})
+            if p == "/api/asset/voice":
+                con = db()
+                con.execute("UPDATE assets SET voice=?, voice_text=? WHERE id=?",
+                            (body.get("voice") or "", body.get("voice_text") or "", int(body["id"])))
+                con.commit()
+                con.close()
+                log("人物 %s 绑定音色 %s" % (body["id"], os.path.basename(body.get("voice") or "")))
+                return self._send(200, {"ok": True})
             if p == "/api/asset/del":
                 con = db()
                 con.execute("DELETE FROM assets WHERE id=?", (int(body["asset_id"]),))

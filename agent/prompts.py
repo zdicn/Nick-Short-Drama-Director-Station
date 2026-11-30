@@ -70,10 +70,22 @@ VIDEO_NEG = ("Negative: no on-screen text, no subtitles, no watermark, no large 
              "no readable calligraphy, no dissolve transitions, no camera shake, no cuts")
 
 SOUNDSCAPE = "overall_soundscape: 室内环境音，衣料摩擦与轻呼吸，无旁人说话。"
-MUSIC = "non_diegetic_music: 极轻的古琴底噪，若有若无。"
+MUSIC = "non_diegetic_music: 无"   # BGM 后期配，生成阶段一律不要音乐
 
 # 过肩 → 侧后方：模型会在前景凭空补一个人的肩背，且衣色随机
 ANGLE_REWRITE = {"过肩": "侧后方视角，越过主体肩线"}
 
 # 出图底模的固定棚拍背景（定妆/四视图用）
 BG_SHEET = "浅暖灰无缝棚背景，均匀平光，无投影，无文字无标签，全身高清写实摄影，"
+
+
+# 构图段一律英文：中文景别/角度在这条路径上压不住模型，实测特写会被拉成全景
+SHOT_EN = {"大特写": "extreme close-up", "特写": "close-up", "近景": "medium close-up",
+           "中近景": "medium close-up", "中景": "medium shot", "全景": "wide shot",
+           "远景": "long shot", "空镜": "empty establishing shot"}
+ANGLE_EN = {"平视": "eye-level", "略仰": "slightly low angle", "略俯": "slightly high angle",
+            "正打": "frontal angle", "反打": "reverse angle", "侧后方": "from behind, past the shoulder"}
+MOVE_EN = {"固定": "static camera", "推": "slow push-in", "拉": "slow pull-out",
+           "摇": "slow pan following the action", "跟": "camera follows the subject"}
+FRAME_LOCK = ("Keep this framing for the entire take: never widen to a full-body shot, "
+              "never reframe, one continuous take.")
