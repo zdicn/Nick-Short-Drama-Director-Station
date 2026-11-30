@@ -477,8 +477,8 @@ def _reg_costume(items, name, costume):
     return _reg_pick(items, name, {"character"})
 
 
-def bind_from_prompt(pid, sid, prompt):
-    """按名录编号挂图：入画人物（含括号内服装）/道具/场景依次占 1..9 图位；只填空槽。"""
+def bind_from_prompt(pid, sid, prompt, note=None):
+    """挂图：有结构化 meta 就按 meta 点名，一个名字查一次表；没有才回退到从提示词文本扫。"""
     con = db()
     p = con.execute("SELECT novel_id FROM dir_projects WHERE id=?", (pid,)).fetchone()
     con.close()
@@ -507,7 +507,56 @@ def bind_from_prompt(pid, sid, prompt):
         mm = re.search(pat, prompt or "")
         if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
             segs.append(mm.group(1))
+    segments = segs
     seg = "，".join(segs)
+    meta = {}
+    try:
+        meta = json.loads(note) if note else {}
+    except Exception:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+
+    def flush():
+        k = 0
+        for it in plan:
+            aid = int(it["asset_id"] or 0)
+            if aid and aid in bound:
+                continue
+            while (k + 1) in used and k < 9:
+                k += 1
+            if k >= 9:
+                break
+            k += 1
+            set_slot(pid, {"shot_id": sid, "kind": "image", "idx": k,
+                           "path": it["path"], "asset_id": aid})
+            used.add(k)
+            if aid:
+                bound.add(aid)
+        return k
+
+    if meta.get("cast") or meta.get("prop") or meta.get("scene"):
+        def _pick(label, kinds):
+            for it in items:
+                if it["kind"] in kinds and it["path"] and it["label"] == label:
+                    return it
+            return None
+        sc = (meta.get("scene") or "").strip()
+        if sc:
+            it = _pick(sc, {"scene"})
+            if not it:
+                it = next((x for x in items if x["kind"] == "scene" and x["path"]
+                           and sc[:2] and (sc[:2] in x["label"] or x["label"][:2] in sc)), None)
+            add(it)
+        for c in (meta.get("cast") or []):
+            nm = (c or {}).get("name") or ""
+            cost = (c or {}).get("costume") or ""
+            key = nm + ("·" + cost if cost and cost != "基础装" else "")
+            add(_pick(key, {"character"}) or _pick(nm, {"character"}))
+        for pn in (meta.get("prop") or []):
+            if pn:
+                add(_pick(pn, {"prop"}))
+        return flush()
 
     # 分镜里 LLM 已经写死的编号优先，直接查表取图，不做语义猜
     for nm, num in re.findall(r"([^\s、，,（(：:]+)[（(]image(\d+)[）)]", prompt or ""):
@@ -554,21 +603,7 @@ def bind_from_prompt(pid, sid, prompt):
             add(it)
             break
 
-    k = 0
-    for it in plan:
-        aid = int(it["asset_id"] or 0)
-        if aid and aid in bound:
-            continue
-        while (k + 1) in used and k < 9:
-            k += 1
-        if k >= 9:
-            break
-        k += 1
-        set_slot(pid, {"shot_id": sid, "kind": "image", "idx": k, "path": it["path"], "asset_id": aid})
-        used.add(k)
-        if aid:
-            bound.add(aid)
-    return k
+    return flush()
 
 
 def sync_ep(eid, name=None):
@@ -596,7 +631,7 @@ def sync_ep(eid, name=None):
         if i in have:
             save_shot(pid, {"id": have[i]["id"], "prompt": s.get("prompt") or "",
                             "dur": float(s.get("dur") or 5), "note": s.get("meta") or ""})
-            bind_from_prompt(pid, have[i]["id"], s.get("prompt") or "")
+            bind_from_prompt(pid, have[i]["id"], s.get("prompt") or "", s.get("meta") or "")
         else:
             sid = add_shot(pid, nold)
             con = db()
@@ -1260,7 +1295,7 @@ def _auto(tid, pid, eid, dry):
                              (pid, x["id"]))
                 con2.commit()
                 con2.close()
-                bind_from_prompt(pid, x["id"], x["prompt"] or "")
+                bind_from_prompt(pid, x["id"], x["prompt"] or "", x.get("note") or "")
         except Exception as e:
             raise RuntimeError("资产准备失败：%s" % str(e)[:200])
 

@@ -1516,7 +1516,8 @@ def idblock(c):
     return "保持同一角色：%s，%s，%s。不得改变脸型、发式、衣色与配饰" % (c["name"], role, cut or "外形以参考图为准")
 
 
-def video_prompt_official(s, blocks, scene_name="", audio_note="", dialogue=False, n_audio=1):
+def video_prompt_official(s, blocks, scene_name="", audio_note="", dialogue=False, n_audio=1,
+                          scene_pic=1, prop_lines=None):
     """按官方 r2v / 多帧参考模板的组织：subject_definitions → detailed_description([Shot N]) → soundscape → music。
     blocks: [(角色dict, 脸图编号, 四视图编号)]，编号即 <Picture N> 的 N；场景固定 <Picture 1>。"""
     f = _fields(s["prompt"] or "")
@@ -1526,18 +1527,25 @@ def video_prompt_official(s, blocks, scene_name="", audio_note="", dialogue=Fals
     body = f.get("画面内容") or (cn_of(s) if s["prompt"] else "")
     lines = [P.VIDEO_HEADER, "subject_definitions:"]
     if scene_name:
-        lines.append("<Picture 1> is the scene reference: %s，空镜，无人。" % scene_name)
-    for k, (c, left, right) in enumerate(blocks, 1):
+        lines.append("<Picture %d> is the scene reference: %s，空镜，无人。" % (scene_pic, scene_name))
+    for k, b in enumerate(blocks, 1):
+        c, left, right = b[0], b[1], b[2]
+        cost = b[3] if len(b) > 3 else ""
         role = "女子" if (c.get("sex") or "") == "f" else "男子"
         if left is None:   # i2v：没有人像参考图，只用文字把人钉在首帧里那个人身上
             lines.append("<Subject %d> is the %s in the first frame, %s。" % (
                 k, "woman" if (c.get("sex") or "") == "f" else "man",
                 (c.get("look") or "").replace("\n", " ")[:110]))
             continue
-        lines.append("<Subject %d> is %s in <Picture %d>, featuring %s，%s。"
-                     % (k, c["name"], left, role, (c.get("look") or "").replace("\n", " ")[:110]))
-        lines.append("<Picture %d> is the four-view turnaround of <Subject %d>，same costume and palette。"
-                     % (right, k))
+        look = cost or (c.get("look") or "").replace("\n", " ")[:110]
+        en = "woman" if (c.get("sex") or "") == "f" else "man"
+        lines.append("<Subject %d> is the %s in <Picture %d>, featuring %s，%s。"
+                     % (k, en, left, role, look))
+        if right:
+            lines.append("<Picture %d> is the four-view turnaround of <Subject %d>，same costume and palette。"
+                         % (right, k))
+    for x in (prop_lines or []):
+        lines.append(x)
     if audio_note:
         lines.append(audio_note)
     lines.append("")
@@ -1596,7 +1604,7 @@ def video_prompt(s, idblocks=None, scene_name="", use_names=False):
     return "".join(parts)
 
 
-def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_expr=True, fmt="v4"):
+def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_expr=True, fmt="v4", slots_map=None):
     g = {
         "1": {"class_type": "UNETLoader",
               "inputs": {"unet_name": H3_UNET_R2V if use_r2v else H3_UNET_I2V, "weight_dtype": "default"}},
@@ -1612,42 +1620,75 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
         dur = min(max(float(s["dur"] or 4.0), 4.0), 5.0)
         gid = "g%d" % i
         f0 = _fields(s["prompt"] or "")
+        slots = (slots_map or {}).get(int(s["no"]))
         if use_r2v:
-            # 参考素材组：场景 1 张 + 每人「正面定妆 + 四视图」两张；
-            # 提示词用固定身份段描述人物（与参考图一致），动作只写变了什么，不写标签声明句。
-            refs, idblocks, blocks = [], [], []
-            if not (scene_img and os.path.exists(scene_img)):
-                raise RuntimeError("第 %d 集没有场景底图；r2v 的参考第 1 张必须是场景。先出场景图，或缺首帧的镜改用 i2v" % ep["no"])
-            refs.append(to_input(scene_img))
-            txt = (s["prompt"] or "") + (s["line"] or "")
-            size = f0.get("景别", "中景")
-            inf = f0.get("入画")   # 有【入画】就只认它，不再按全文扫人名
-            best = {}
-            for c in chars:  # 同名只认最新一条（id 最大），避免挂旧版定妆
-                if inf is not None:
-                    hit = (c["name"] in inf) and ("无人" not in inf)
-                else:
-                    hit = c["name"] in txt
-                if hit and (c["name"] not in best or c["id"] > best[c["name"]]["id"]):
-                    best[c["name"]] = c
-            for c in sorted(best.values(), key=lambda c: c["id"])[:3]:
-                ex = []
-                try:
-                    ex = json.loads(c.get("expr") or "[]")
-                except Exception:
+            # 槽位即图号：导演台把图挂到哪个槽位，就按 <Picture 1..N> 顺序送 H3，
+            # 提示词只说「第 N 张是谁/哪套衣服/哪个场景/什么道具」，动作归正文。
+            pl, scene_pic = [], 1
+            if slots:
+                refs, blocks, idblocks = [], [], []
+                for kind, label, look, path in slots[:9]:
+                    if not (path and os.path.exists(path)):
+                        continue
+                    refs.append(to_input(path))
+                    real = len(refs)
+                    name, cost = (label.split("·", 1) + [""])[:2] if "·" in label else (label, "")
+                    if kind == "scene":
+                        scene_pic, scene_name = real, label
+                        continue
+                    if kind == "prop":
+                        pl.append("<Picture %d> is the prop %s，形制、材质、色以这张为准。" % (real, label))
+                        continue
+                    c = next((x for x in chars if x["name"] == name), None)
+                    if c:
+                        blocks.append((c, real, None, cost))
+                        idblocks.append(idblock(c))
+                    else:
+                        pl.append("<Picture %d> is %s。" % (real, label))
+                if not refs:
+                    raise RuntimeError("第 %d 集镜 %s 的图位全是空的，先挂图" % (ep["no"], s["no"]))
+                # 人名一律换「她/他」：中文名会被当字幕烧到画面上
+                s2 = dict(s)
+                p2 = s["prompt"] or ""
+                for c in chars:
+                    cn = c["name"] or ""
+                    if cn and cn in p2:
+                        p2 = p2.replace(cn, "她" if (c.get("sex") or "") == "f" else "他")
+                s2["prompt"] = p2
+            else:
+                refs, idblocks, blocks = [], [], []
+                if not (scene_img and os.path.exists(scene_img)):
+                    raise RuntimeError("第 %d 集没有场景底图；r2v 的参考第 1 张必须是场景。先出场景图，或缺首帧的镜改用 i2v" % ep["no"])
+                refs.append(to_input(scene_img))
+                txt = (s["prompt"] or "") + (s["line"] or "")
+                size = f0.get("景别", "中景")
+                inf = f0.get("入画")   # 有【入画】就只认它，不再按全文扫人名
+                best = {}
+                for c in chars:  # 同名只认最新一条（id 最大），避免挂旧版定妆
+                    if inf is not None:
+                        hit = (c["name"] in inf) and ("无人" not in inf)
+                    else:
+                        hit = c["name"] in txt
+                    if hit and (c["name"] not in best or c["id"] > best[c["name"]]["id"]):
+                        best[c["name"]] = c
+                for c in sorted(best.values(), key=lambda c: c["id"])[:3]:
                     ex = []
-                # 特写/大特写 用表情表里那张头胸像当脸基准（比全身定妆更近），其余用定妆 + 四视图
-                face = (ex[0] if (use_expr and ex and "特写" in size) else c["portrait"])
-                idxs = []
-                for p in (face, c["card"]):
-                    if p and os.path.exists(p) and to_input(p) not in refs:
-                        refs.append(to_input(p))
-                        idxs.append(len(refs))
-                idblocks.append(idblock(c))
-                if idxs:
-                    blocks.append((c, idxs[0], idxs[1] if len(idxs) > 1 else idxs[0]))
-            if not idblocks:
-                log("第 %d 集 镜 %d 没点名任何人物，本段只挂场景" % (ep["no"], s["no"]))
+                    try:
+                        ex = json.loads(c.get("expr") or "[]")
+                    except Exception:
+                        ex = []
+                    # 特写/大特写 用表情表里那张头胸像当脸基准（比全身定妆更近），其余用定妆 + 四视图
+                    face = (ex[0] if (use_expr and ex and "特写" in size) else c["portrait"])
+                    idxs = []
+                    for p in (face, c["card"]):
+                        if p and os.path.exists(p) and to_input(p) not in refs:
+                            refs.append(to_input(p))
+                            idxs.append(len(refs))
+                    idblocks.append(idblock(c))
+                    if idxs:
+                        blocks.append((c, idxs[0], idxs[1] if len(idxs) > 1 else idxs[0]))
+                if not idblocks:
+                    log("第 %d 集 镜 %d 没点名任何人物，本段只挂场景" % (ep["no"], s["no"]))
             rmap = {}
             for k, p in enumerate(refs[:9]):
                 nid = "r%d_%d" % (i, k)
@@ -1700,9 +1741,10 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
                     log("镜 %d 台词合计 %.2fs 超 5 秒，按官方口径要拆镜" % (s["no"], need))
                 lo, hi = (PROJ.P.get("shot_sec") or [3.0, 5.0])[:2]
                 dur = round(snap_frames(min(max(need + 0.2, lo), hi)) / float(H3_FPS), 3)
-            pr = (video_prompt_official(s, blocks, scene_name, audio_note=audio_note,
-                                        dialogue=bool(amap), n_audio=len(amap)) if fmt == "h3"
-                  else video_prompt(s, idblocks, scene_name))
+            pr = (video_prompt_official(s2 if slots else s, blocks, scene_name, audio_note=audio_note,
+                                        dialogue=bool(amap), n_audio=len(amap),
+                                        scene_pic=scene_pic, prop_lines=pl)
+                  if (fmt == "h3" or slots) else video_prompt(s, idblocks, scene_name))
             if vmap:
                 pr = pr + ("\n<Video 1> is the last 24 frames of the previous shot. Continue its motion and posture exactly; "
                            "the opening frame matches the previous shot's final frame. Do not reset stance, do not re-enter, no cut.")
@@ -1782,7 +1824,7 @@ def comfy_pull_video(h, out):
     raise RuntimeError("没有视频产物")
 
 
-def render_ep_video(eid, nos=None, mode="auto", jid=None, use_expr=True, fmt="v4"):
+def render_ep_video(eid, nos=None, mode="auto", jid=None, use_expr=True, fmt="v4", slot_map=None):
     con = db()
     ep = con.execute("SELECT * FROM eps WHERE id=?", (eid,)).fetchone()
     all_shots = [dict(r) for r in con.execute(
@@ -1803,7 +1845,8 @@ def render_ep_video(eid, nos=None, mode="auto", jid=None, use_expr=True, fmt="v4
     use_r2v = (mode == "r2v") or bool(missing)
     if use_r2v and missing:
         log("第 %d 集 有 %d 镜没有首帧，整集走 r2v 多图参考" % (ep["no"], len(missing)))
-    graph, total = video_graph(ep, shots, chars, scene_img, use_r2v, int(time.time()) % 99991 + ep["no"], scene_name, use_expr, fmt)
+    graph, total = video_graph(ep, shots, chars, scene_img, use_r2v, int(time.time()) % 99991 + ep["no"],
+                               scene_name, use_expr, fmt, slots_map=slot_map)
     if jid:
         set_job(jid, None, "H3 出片中：%d 段 / %d 帧 / %s" % (len(shots), total, "r2v" if use_r2v else "i2v"))
     pid = comfy_post(graph)
@@ -1843,6 +1886,30 @@ def do_video(jid, eid):
     return render_ep_video(eid, nos or None, mode=mode, jid=jid, use_expr=use_expr, fmt=fmt)
 
 
+def dir_slots_of(pid, sid):
+    """导演台该镜挂的图 → [(kind,label,look,path)]，按图位升序，就是 H3 的 <Picture 1..N>。
+    人物/服装名从 dir_registry 按 asset_id 取（不是按图位号取），场景/道具同理。"""
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT s.idx,s.path,s.asset_id,a.kind,a.look,a.name FROM dir_slots s "
+        "LEFT JOIN assets a ON a.id=s.asset_id "
+        "WHERE s.project_id=? AND s.shot_id=? AND s.kind='image' AND s.path<>'' ORDER BY s.idx",
+        (pid, sid))]
+    reg = {}
+    for r in con.execute("SELECT asset_id,label FROM dir_registry WHERE asset_id IN "
+                         "(SELECT asset_id FROM dir_slots WHERE project_id=? AND shot_id=?)",
+                         (pid, sid)):
+        if r["asset_id"]:
+            reg[int(r["asset_id"])] = r["label"]
+    con.close()
+    out = []
+    for r in rows:
+        aid = int(r["asset_id"] or 0)
+        lb = reg.get(aid) or r["name"] or ""
+        out.append((r["kind"] or "character", lb, r["look"] or "", r["path"]))
+    return out
+
+
 def dir_runner(project, shot):
     """导演台真出片：项目绑定的剧集 + 本镜序号，出单镜分段，返回 mp4 路径。"""
     eid = int(project.get("ep_id") or 0)
@@ -1866,7 +1933,12 @@ def dir_runner(project, shot):
                 TAIL_HINT[no] = tail
                 log("导演台：镜 %d 挂上一镜末帧作为段间引导" % no)
     try:
-        return render_ep_video(eid, nos=[no], mode="r2v", jid=None, use_expr=True, fmt="v4")
+        slots = dir_slots_of(int(project["id"]), int(shot["id"]))
+        if slots:
+            log("导演台：镜 %d 按图位送 %d 张参考（%s）" % (
+                no, len(slots), "、".join(x[1] for x in slots)))
+        return render_ep_video(eid, nos=[no], mode="r2v", jid=None, use_expr=True, fmt="v4",
+                               slot_map={no: slots})
     finally:
         TAIL_HINT.clear()
 
