@@ -509,6 +509,12 @@ def bind_from_prompt(pid, sid, prompt):
             segs.append(mm.group(1))
     seg = "，".join(segs)
 
+    # 分镜里 LLM 已经写死的编号优先，直接查表取图，不做语义猜
+    for nm, num in re.findall(r"([^\s、，,（(：:]+)[（(]image(\d+)[）)]", prompt or ""):
+        it = next((x for x in items if int(x["idx"]) == int(num) and x["path"]), None)
+        if it:
+            add(it)
+
     def scan(kinds):
         hit = []
         for it in items:
@@ -790,16 +796,25 @@ def preflight(pid, media=True):
             if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
                 seg.append(mm.group(1))
         seg = "，".join(seg)
-        for it in items:
-            if it["kind"] != "character" or not it["path"]:
-                continue
-            base = it["label"].split("·")[0]
-            cost = it["label"].partition("·")[2]
-            if base not in seg or (cost and cost not in seg):
-                continue
-            if not any(x["asset_id"] and int(x["asset_id"]) == int(it["asset_id"] or 0)
-                       for x in slots.values()):
-                add("error", no, "%s 入画但没挂图（应为 %s）" % (base, it["label"]))
+        nums = [int(n) for n in re.findall(r"[（(]image(\d+)[）)]", pr)]
+        if nums:
+            for n in nums:
+                it = next((x for x in items if int(x["idx"]) == n), None)
+                if not it or not it["path"]:
+                    add("error", no, "提示词要 image%d，资产库没有这张图" % n)
+                elif not any(int(x["asset_id"] or 0) == int(it["asset_id"] or 0)
+                             for x in slots.values()):
+                    add("error", no, "image%d（%s）没挂到图位" % (n, it["label"]))
+        else:
+            for it in items:
+                if it["kind"] != "character" or not it["path"]:
+                    continue
+                base = it["label"].split("·")[0]
+                if base not in seg:
+                    continue
+                if not any(x["asset_id"] and int(x["asset_id"]) == int(it["asset_id"] or 0)
+                           for x in slots.values()):
+                    add("warn", no, "%s 入画但没标编号/没挂图（建议写 名字(imageN)）" % base)
         if media:
             v = s.get("video") or ""
             if not v or not os.path.exists(v):
