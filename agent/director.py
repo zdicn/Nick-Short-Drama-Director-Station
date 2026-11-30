@@ -85,14 +85,64 @@ def init():
     CREATE INDEX IF NOT EXISTS ix_dir_shots ON dir_shots(project_id, ord);
     CREATE INDEX IF NOT EXISTS ix_dir_slots ON dir_slots(project_id, shot_id);
     CREATE TABLE IF NOT EXISTS dir_registry(id INTEGER PRIMARY KEY AUTOINCREMENT, novel_id INT,
-        key TEXT, label TEXT, idx INT, path TEXT DEFAULT '', asset_id INT DEFAULT 0,
-        created TEXT, updated TEXT, UNIQUE(novel_id, key));
+        key TEXT, label TEXT, idx INT, path TEXT DEFAULT '', asset_id INT DEFAULT 0, code TEXT DEFAULT '',
+        created TEXT, updated TEXT, UNIQUE(novel_id,key));
     """)
+    con.commit()
+    have = {r[1] for r in con.execute("PRAGMA table_info(dir_registry)")}
+    if "code" not in have:
+        con.execute("ALTER TABLE dir_registry ADD COLUMN code TEXT DEFAULT ''")
+    con.commit()
+    con.close()
+
+
+PREFIX = {"character": "TP", "scene": "TP", "prop": "TP", "voice": "BM", "video": "MP"}
+
+
+def _next_code(con, nid, kind):
+    """编号分域：图 TP-001、声音 BM-001、成片 MP-001，各自从 1 连续，不混段。"""
+    pre = PREFIX.get(kind, "TP")
+    mx = 0
+    for r in con.execute("SELECT code FROM dir_registry WHERE novel_id=? AND code LIKE ?",
+                         (nid, pre + "-%")):
+        try:
+            mx = max(mx, int((r[0] or "").split("-")[1]))
+        except Exception:
+            pass
+    return "%s-%03d" % (pre, mx + 1)
+
+
+def _fill_codes(nid):
+    """老数据补编号：按 idx 顺序、按资产类型分域补，补过的不动。"""
+    con = db()
+    kinds = {int(a["id"]): (a["kind"] or "character")
+             for a in con.execute("SELECT id,kind FROM assets WHERE novel_id=?", (nid,))}
+    rows = [dict(r) for r in con.execute(
+        "SELECT id,idx,code,asset_id,key FROM dir_registry WHERE novel_id=? ORDER BY idx", (nid,))]
+    mx = {}
+    for r in rows:
+        if r["code"]:
+            try:
+                p = r["code"].split("-")[0]
+                mx[p] = max(mx.get(p, 0), int(r["code"].split("-")[1]))
+            except Exception:
+                pass
+    for r in rows:
+        if r["code"]:
+            continue
+        kind = kinds.get(int(r["asset_id"] or 0), "character")
+        if ":var:" in (r["key"] or ""):
+            kind = "character"
+        pre = PREFIX.get(kind, "TP")
+        mx[pre] = mx.get(pre, 0) + 1
+        con.execute("UPDATE dir_registry SET code=?,updated=? WHERE id=?",
+                    ("%s-%03d" % (pre, mx[pre]), now(), r["id"]))
     con.commit()
     con.close()
 
 
 def registry(nid):
+    _fill_codes(nid)
     con = db()
     rows = [dict(r) for r in con.execute(
         "SELECT * FROM dir_registry WHERE novel_id=? ORDER BY idx", (nid,))]
@@ -149,19 +199,21 @@ def registry_add(nid, key, label, path, asset_id=0, kind="character"):
     i = floor
     while i in used:
         i += 1
-    cur = con.execute("INSERT INTO dir_registry(novel_id,key,label,idx,path,asset_id,created,updated) "
-                      "VALUES(?,?,?,?,?,?,?,?)",
-                      (nid, key, label, i, path, asset_id, now(), now()))
+    code = _next_code(con, nid, kind)
+    cur = con.execute("INSERT INTO dir_registry(novel_id,key,label,idx,path,asset_id,code,created,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)",
+                      (nid, key, label, i, path, asset_id, code, now(), now()))
     con.commit()
     con.close()
-    return {"idx": i, "key": key, "label": label, "path": path, "asset_id": asset_id, "reused": False}
+    return {"idx": i, "code": code, "key": key, "label": label, "path": path,
+            "asset_id": asset_id, "reused": False}
 
 
 def registry_ensure(nid):
     """按资产表的既有顺序（提取时就按戏份排好，主角在前）依次占号。"""
     con = db()
     rows = [dict(r) for r in con.execute(
-        "SELECT id,kind,name,single,portrait FROM assets WHERE novel_id=? ORDER BY id", (nid,))]
+        "SELECT id,kind,name,single,portrait,voice FROM assets WHERE novel_id=? ORDER BY id", (nid,))]
     con.close()
     out = []
     for a in rows:
@@ -171,6 +223,10 @@ def registry_ensure(nid):
         reg = registry_add(nid, "asset:%d" % a["id"], a["name"], img, a["id"], a["kind"])
         reg["kind"] = a["kind"]
         out.append(reg)
+        if a.get("voice"):
+            v = registry_add(nid, "voice:%d" % a["id"], "%s·音色" % a["name"], a["voice"], a["id"], "voice")
+            v["kind"] = "voice"
+            out.append(v)
     return out
 
 
@@ -1027,10 +1083,11 @@ def asset_index(nid):
         ep = epno.get(int(pj.get("ep_id") or 0)) or (pj.get("name") or "项目%s" % r["pid"])
         where.setdefault(str(r["p"]), []).append("第%s集·镜%02d" % (ep, int(r["o"]) + 1))
     outs = []
-    q2 = ("SELECT dp.name pn, dp.ep_id eid, s.ord o, s.title t, s.video v, s.status st "
-          "FROM dir_shots s JOIN dir_projects dp ON s.project_id=dp.id WHERE dp.novel_id=? ORDER BY dp.id, s.ord")
+    q2 = ("SELECT s.id sid, dp.name pn, dp.ep_id eid, s.ord o, s.title t, s.video v, s.status st "
+          "FROM dir_shots s JOIN dir_projects dp ON s.project_id=dp.id WHERE dp.novel_id=? ORDER BY "
+          "dp.id, s.ord")
     for r in con.execute(q2, (nid,)):
-        outs.append({"project": r["pn"], "ep": epno.get(int(r["eid"] or 0)) or str(r["eid"]),
+        outs.append({"id": int(r["sid"]), "project": r["pn"], "ep": epno.get(int(r["eid"] or 0)) or str(r["eid"]),
                      "shot": int(r["o"]) + 1, "title": r["t"] or "",
                      "video": r["v"] or "", "status": r["st"] or ""})
     con.close()
@@ -1038,23 +1095,25 @@ def asset_index(nid):
         got = where.get(str(it["path"]), [])
         it["shots"] = got
         it["used"] = len(set(got))
-    kt = {"character": "人物", "scene": "场景", "prop": "道具"}
+    kt = {"character": "人物", "scene": "场景", "prop": "道具", "voice": "声音"}
     lines = ["# 资产索引（书 %d）" % nid]
-    for kind in ("character", "scene", "prop"):
+    for kind in ("character", "scene", "prop", "voice"):
         rows = [x for x in items if x["kind"] == kind]
         if not rows:
             continue
         lines.append("## %s" % kt[kind])
         for x in rows:
-            tag = ("image%d" % x["idx"]) if kind == "character" else \
-                  (("S%d" if kind == "scene" else "P%d") % x["idx"])
+            tag = x.get("code") or ("%s-%03d" % (PREFIX.get(kind, "TP"), x["idx"]))
             lines.append("%s %s%s 出场：%s" % (tag, x["label"], "［锁］" if x["locked"] else "",
                                               "、".join(x["shots"]) if x["shots"] else "尚未使用"))
     done = [o for o in outs if o["video"]]
     lines.append("## 成片")
     if done:
         for o in done:
-            lines.append("第%s集·镜%02d %s → %s" % (o["ep"], o["shot"], o["title"], o["video"]))
+            reg = registry_add(nid, "shot:%d" % o["id"], "第%s集·镜%02d" % (o["ep"], o["shot"]),
+                               o["video"], 0, "video")
+            o["code"] = reg.get("code") or ""
+            lines.append("%s 第%s集·镜%02d %s → %s" % (o["code"], o["ep"], o["shot"], o["title"], o["video"]))
     else:
         lines.append("（还没有成片分段）")
     return {"novel": nid, "assets": items, "outputs": outs, "text": "\n".join(lines)}
@@ -1215,7 +1274,7 @@ def _auto(tid, pid, eid, dry):
                 try:
                     regs = registry_ensure(nid)
                     _task_log(tid, "全局编号：" + "，".join(
-                        "image%d=%s" % (r["idx"], r["label"]) for r in regs))
+                        "%s=%s" % (r.get("code") or r["idx"], r["label"]) for r in regs))
                 except Exception as e:
                     _task_log(tid, "编号登记失败：%s" % str(e)[:100])
             except Exception as e:
@@ -1340,9 +1399,17 @@ def make_variant(body):
     if not r:
         return {"error": "没拿到换装图"}
     nid = int(body.get("novel_id") or (a["novel_id"] if a else 0) or 0)
-    reg = registry_add(nid, "asset:%d:var:%s" % (aid, label), "%s·%s" % (a["name"], label), r["path"], aid,
-                       a["kind"] if a else "character")
-    return {"ok": True, "idx": reg["idx"], "path": reg["path"], "label": reg["label"], "reused": reg["reused"]}
+    base = (a["name"] if a else "角色")
+    # 一套衣服就是一张图、一个 TP 号：按新资产入账，不挂"变体"二级编号
+    con = db()
+    cur = con.execute("INSERT INTO assets(novel_id,kind,name,look,single,status,locked) VALUES(?,?,?,?,?,?,?)",
+                      (nid, "character", base, look or label, r["path"], "done", 1))
+    new_id = int(cur.lastrowid)
+    con.commit()
+    con.close()
+    reg = registry_add(nid, "asset:%d" % new_id, "%s·%s" % (base, label), r["path"], new_id, "character")
+    return {"ok": True, "idx": reg["idx"], "code": reg.get("code"), "asset_id": new_id,
+            "path": reg["path"], "label": reg["label"], "reused": reg["reused"]}
 
 
 def start_run(body):
