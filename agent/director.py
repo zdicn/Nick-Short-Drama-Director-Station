@@ -515,13 +515,15 @@ def bind_from_prompt(pid, sid, prompt):
         if it:
             add(it)
 
+    allb = {x["label"].split("·")[0] for x in items if x["kind"] == "character"}
+
     def scan(kinds):
         hit = []
         for it in items:
             if it["kind"] not in kinds or not it["path"]:
                 continue
             base = it["label"].split("·")[0]
-            if base not in seg:
+            if not _name_hit(seg, base, allb):
                 continue
             cost = it["label"].partition("·")[2]
             if cost and cost not in seg:
@@ -738,6 +740,19 @@ def _dry_clip(path, w, h, sec, label):
     return path
 
 
+def _name_hit(seg, base, allb):
+    """名字命中判定：防止短名吃掉长名（如「苏清」误命中「苏清鸢」）。"""
+    if not seg or not base:
+        return False
+    longer = [b for b in allb if b != base and b.startswith(base)]
+    for m in re.finditer(re.escape(base), seg):
+        i = m.start()
+        if any(seg[i:i + len(o)] == o for o in longer):
+            continue
+        return True
+    return False
+
+
 def _probe(path):
     try:
         r = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json",
@@ -809,14 +824,20 @@ def preflight(pid, media=True):
                 elif not any(int(x["asset_id"] or 0) == int(it["asset_id"] or 0)
                              for x in slots.values()):
                     add("error", no, "image%d（%s）没挂到图位" % (n, it["label"]))
+                else:
+                    for pos, x in slots.items():
+                        if int(x["asset_id"] or 0) == int(it["asset_id"] or 0) and x["path"] != it["path"]:
+                            add("error", no, "图%d 挂的是另一套图，分镜要 image%d（%s）"
+                                % (pos, n, it["label"]))
         else:
             im = re.search(r"【入画】([^；]*)", pr)
             inhu = im.group(1) if im and "无人" not in im.group(1) and "空镜" not in im.group(1) else ""
+            allb = {x["label"].split("·")[0] for x in items if x["kind"] == "character"}
             for it in items:
                 if it["kind"] != "character" or not it["path"]:
                     continue
                 base = it["label"].split("·")[0]
-                if base not in inhu:
+                if not _name_hit(inhu, base, allb):
                     continue
                 if not any(x["asset_id"] and int(x["asset_id"]) == int(it["asset_id"] or 0)
                            for x in slots.values()):
@@ -873,6 +894,62 @@ def preflight(pid, media=True):
     errs = [x for x in iss if x["level"] == "error"]
     return {"ok": not errs, "error": ("%d 个问题阻断合成" % len(errs)) if errs else "",
             "issues": iss, "count": len(iss), "error_count": len(errs)}
+
+
+def asset_index(nid):
+    """AI 可读索引：每个编号出场在哪些集哪镜；每镜成片是否已落盘。"""
+    nid = int(nid or 0)
+    con = db()
+    items = registry(nid)
+    proj = {int(r["id"]): dict(r) for r in con.execute(
+        "SELECT id,name,ep_id FROM dir_projects WHERE novel_id=?", (nid,))}
+    epno = {}
+    try:
+        for e in con.execute("SELECT id,no FROM eps"):
+            epno[int(e["id"])] = int(e["no"] or 0)
+    except Exception:
+        pass
+    where = {}
+    q = ("SELECT st.path p, s.ord o, s.project_id pid, s.title t "
+         "FROM dir_slots st JOIN dir_shots s ON st.shot_id=s.id "
+         "JOIN dir_projects dp ON s.project_id=dp.id "
+         "WHERE st.kind='image' AND st.path<>'' AND dp.novel_id=? ORDER BY dp.id, s.ord")
+    for r in con.execute(q, (nid,)):
+        pj = proj.get(int(r["pid"])) or {}
+        ep = epno.get(int(pj.get("ep_id") or 0)) or (pj.get("name") or "项目%s" % r["pid"])
+        where.setdefault(str(r["p"]), []).append("第%s集·镜%02d" % (ep, int(r["o"]) + 1))
+    outs = []
+    q2 = ("SELECT dp.name pn, dp.ep_id eid, s.ord o, s.title t, s.video v, s.status st "
+          "FROM dir_shots s JOIN dir_projects dp ON s.project_id=dp.id WHERE dp.novel_id=? ORDER BY dp.id, s.ord")
+    for r in con.execute(q2, (nid,)):
+        outs.append({"project": r["pn"], "ep": epno.get(int(r["eid"] or 0)) or str(r["eid"]),
+                     "shot": int(r["o"]) + 1, "title": r["t"] or "",
+                     "video": r["v"] or "", "status": r["st"] or ""})
+    con.close()
+    for it in items:
+        got = where.get(str(it["path"]), [])
+        it["shots"] = got
+        it["used"] = len(set(got))
+    kt = {"character": "人物", "scene": "场景", "prop": "道具"}
+    lines = ["# 资产索引（书 %d）" % nid]
+    for kind in ("character", "scene", "prop"):
+        rows = [x for x in items if x["kind"] == kind]
+        if not rows:
+            continue
+        lines.append("## %s" % kt[kind])
+        for x in rows:
+            tag = ("image%d" % x["idx"]) if kind == "character" else \
+                  (("S%d" if kind == "scene" else "P%d") % x["idx"])
+            lines.append("%s %s%s 出场：%s" % (tag, x["label"], "［锁］" if x["locked"] else "",
+                                              "、".join(x["shots"]) if x["shots"] else "尚未使用"))
+    done = [o for o in outs if o["video"]]
+    lines.append("## 成片")
+    if done:
+        for o in done:
+            lines.append("第%s集·镜%02d %s → %s" % (o["ep"], o["shot"], o["title"], o["video"]))
+    else:
+        lines.append("（还没有成片分段）")
+    return {"novel": nid, "assets": items, "outputs": outs, "text": "\n".join(lines)}
 
 
 def merge(pid, segs=None, w=None, h=None):
@@ -1213,6 +1290,8 @@ def api_get(path, qs):
         return {"items": registry(int(q.get("novel") or 0))}
     if path == "/api/dir/preflight":
         return preflight(int(q.get("id") or 0), media=str(q.get("media") or "1") != "0")
+    if path == "/api/dir/index":
+        return asset_index(int(q.get("novel") or 0))
     return None
 
 

@@ -802,7 +802,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
            "6) 场景限定在同一处连续空间；\n"
            "7) cast 只写名字；这一镜要换装，就写 名字·服装状态（如 苏清鸢·凤冠霞帔），"
            "服装状态从下面资产库清单里挑，没有的那套就别写。禁止自己写 image 编号，编号由系统按资产库分配。\n"
-           "可用人物：%s；本集主道具：%s。\n资产库（人物可用的服装状态）：%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
+           "可用人物：%s；本集主道具：%s。\n资产索引（编号＝每套图唯一对应，同人换装另占号）：\n%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
            % (len(text), int(_est), _s0, _s1, _nmin, _nmax,
               "、".join(PROJ.P.get("stages") or []), "".join(schema),
               "、".join(cast) or "主角", prop or "无", index_txt or "（暂无，先写名字即可）",
@@ -859,17 +859,9 @@ def do_shots(jid, eid):
     plan, how = [], "规则"
     idx_txt = ""
     try:
-        regs = director.registry(int(ep["novel_id"] or 0))
-        byc = {}
-        for r in regs:
-            if r["kind"] != "character" or not r["path"]:
-                continue
-            base = r["label"].split("·")[0]
-            cost = r["label"].partition("·")[2]
-            byc.setdefault(base, []).append(cost or "基础装")
-        idx_txt = "；".join("%s（%s）" % (b, "、".join(v)) for b, v in byc.items())
+        idx_txt = (director.asset_index(int(ep["novel_id"] or 0)).get("text") or "")[:1600]
     except Exception as ex:
-        log("取资产库服装清单失败：%s" % str(ex)[:80])
+        log("取资产索引失败：%s" % str(ex)[:80])
     if llm_cfg():
         try:
             plan = llm_plan_shots(ep["text"], ep["no"], cast, props[0] if props else "", index_txt=idx_txt)
