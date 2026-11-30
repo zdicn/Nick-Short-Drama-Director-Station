@@ -7,7 +7,7 @@
 关键文件：/root/nike/studio.db、/root/nike/studio/img/、/root/nike/providers.json
 """
 
-import base64, json, os, re, shutil, sqlite3, threading, time, urllib.request, urllib.error, urllib.parse
+import base64, json, os, re, shutil, sqlite3, subprocess, threading, time, urllib.request, urllib.error, urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
 
@@ -15,6 +15,7 @@ from settings import CFG as _CFG
 import prompts as P
 import boot
 import nike_profile as PROJ
+import director
 
 ROOT = _CFG["paths"]["root"]
 DB = ROOT + "/studio.db"
@@ -38,6 +39,7 @@ os.makedirs(IMGDIR, exist_ok=True)
 os.makedirs(INDIR, exist_ok=True)
 
 EXPRESSIONS = ["平静", "微笑", "担心", "坚定"]
+TAIL_HINT = {}          # 镜号 -> 上一镜末帧片段（导演台段间引导用）
 os.makedirs(UPDIR, exist_ok=True)
 
 
@@ -102,6 +104,7 @@ def init_db():
         con.execute("ALTER TABLE eps ADD COLUMN board TEXT DEFAULT ''")
     con.commit()
     con.close()
+    director.init()
 
 
 def log(msg):
@@ -1539,6 +1542,16 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
                 nid = "r%d_%d" % (i, k)
                 g[nid] = {"class_type": "LoadImage", "inputs": {"image": p}}
                 rmap["ref_image_%d" % k] = [nid, 0]
+            vmap = {}
+            tail = TAIL_HINT.get(int(s["no"]))
+            if tail and os.path.exists(tail):
+                tid = "tv%d" % i
+                g[tid] = {"class_type": "VHS_LoadVideoPath",
+                          "inputs": {"video": to_input(tail), "force_rate": 24,
+                                     "custom_width": 0, "custom_height": 0,
+                                     "frame_load_cap": 0, "skip_first_frames": 0,
+                                     "select_every_nth": 1}}
+                vmap["ref_video_0"] = [tid, 0]
             # 本镜对白：一句一轨，最多 3 句（官方 ref_audios 上限），按顺序交替开口
             dl = []
             try:
@@ -1579,6 +1592,9 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
             pr = (video_prompt_official(s, blocks, scene_name, audio_note=audio_note,
                                         dialogue=bool(amap), n_audio=len(amap)) if fmt == "h3"
                   else video_prompt(s, idblocks, scene_name))
+            if vmap:
+                pr = pr + ("\n<Video 1> is the last 24 frames of the previous shot. Continue its motion and posture exactly; "
+                           "the opening frame matches the previous shot's final frame. Do not reset stance, do not re-enter, no cut.")
             try:
                 open(os.path.join(ROOT, "tmp", "last_prompt.txt"), "w").write(pr)
             except Exception:
@@ -1587,6 +1603,7 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
                       "inputs": dict({"prompt": pr,
                                       "duration_sec": dur,
                                       "ref_image_size": "match", "ref_images": rmap},
+                                     **({"ref_videos": vmap} if vmap else {}),
                                      **({"ref_audios": amap} if amap else {}))}
         else:
             # i2v：首帧已经锁死画面，提示词只补"这个人是谁 + 这五秒做什么"
@@ -1715,6 +1732,37 @@ def do_video(jid, eid):
     return render_ep_video(eid, nos or None, mode=mode, jid=jid, use_expr=use_expr, fmt=fmt)
 
 
+def dir_runner(project, shot):
+    """导演台真出片：项目绑定的剧集 + 本镜序号，出单镜分段，返回 mp4 路径。"""
+    eid = int(project.get("ep_id") or 0)
+    if not eid:
+        raise RuntimeError("项目没有绑定剧集，真出片需要 ep_id")
+    no = int(shot["ord"]) + 1
+    TAIL_HINT.clear()
+    if int(shot.get("continuity") or 0) and int(shot["ord"]) > 0:
+        con = db()
+        prev = con.execute("SELECT video FROM dir_shots WHERE project_id=? AND ord=?",
+                           (int(project["id"]), int(shot["ord"]) - 1)).fetchone()
+        con.close()
+        ev = (prev["video"] if prev else "") or ""
+        if ev and os.path.exists(ev):
+            tail = os.path.join(ROOT, "studio", "up", "tail_p%03d_s%02d.mp4" % (int(project["id"]), no))
+            os.makedirs(os.path.dirname(tail), exist_ok=True)
+            r = subprocess.run(["ffmpeg", "-y", "-sseof", "-1.05", "-i", ev, "-an",
+                                "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", tail],
+                               capture_output=True, text=True)
+            if r.returncode == 0 and os.path.exists(tail):
+                TAIL_HINT[no] = tail
+                log("导演台：镜 %d 挂上一镜末帧作为段间引导" % no)
+    try:
+        return render_ep_video(eid, nos=[no], mode="r2v", jid=None, use_expr=True, fmt="v4")
+    finally:
+        TAIL_HINT.clear()
+
+
+director.set_runner(dir_runner)
+
+
 # ---------- HTTP ----------
 
 HTMLF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "studio.html")
@@ -1772,8 +1820,35 @@ class H(BaseHTTPRequestHandler):
             if not fp.startswith(ROOT) or not os.path.exists(fp):
                 return self._send(404, {"error": "no file"})
             ctype = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-                     "mp4": "video/mp4"}.get(fp.rsplit(".", 1)[-1].lower(), "application/octet-stream")
-            return self._send(200, open(fp, "rb").read(), ctype)
+                     "webp": "image/webp", "mp4": "video/mp4", "wav": "audio/wav",
+                     "mp3": "audio/mpeg"}.get(fp.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+            size = os.path.getsize(fp)
+            rng = self.headers.get("Range") or ""
+            if rng.startswith("bytes="):
+                a, _, b = rng[6:].partition("-")
+                start = int(a) if a.strip() else 0
+                end = int(b) if b.strip() else size - 1
+                end = max(start, min(end, size - 1))
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(end - start + 1))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                with open(fp, "rb") as f:
+                    f.seek(start)
+                    self.wfile.write(f.read(end - start + 1))
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(fp, "rb") as f:
+                self.wfile.write(f.read())
+            return
         if p.path == "/api/sys":
             out = {}
             try:
@@ -1798,12 +1873,25 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, json.loads(r.read()))
             except Exception as e:
                 return self._send(200, {"error": str(e), "jobs": [], "tasks": []})
+        if p.path == "/director":
+            fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "director.html")
+            if os.path.exists(fp):
+                return self._send(200, open(fp, "rb").read(), "text/html; charset=utf-8")
+            return self._send(404, {"error": "director.html 不存在"})
+        if p.path.startswith("/api/dir/"):
+            r = director.api_get(p.path, p.query)
+            if r is not None:
+                return self._send(200, r)
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
         p = urllib.parse.urlparse(self.path).path
         body = self._json()
         try:
+            if p.startswith("/api/dir/"):
+                r = director.api_post(p, body)
+                if r is not None:
+                    return self._send(200, r)
             if p == "/api/novel":
                 con = db()
                 cur = con.execute("INSERT INTO novels(name,text,created) VALUES(?,?,?)",

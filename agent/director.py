@@ -1,0 +1,651 @@
+# -*- coding: utf-8 -*-
+"""导演台：项目 / 镜头 / 素材槽 / 队列 / 分段与合并。
+
+数据与 studio.db 共用，表名统一 dir_ 前缀，不碰 novels/eps/shots/assets。
+真出片由 studio 注入 runner（project, shot) -> 分段 mp4 路径；未注入时只能演练。
+"""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.parse
+
+ROOT = "/root/nike"
+DBP = os.path.join(ROOT, "studio.db")
+OUT = os.path.join(ROOT, "out", "director")
+FPS = 24
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+RUNNER = None
+_LOCK = threading.Lock()
+
+
+def set_runner(fn):
+    global RUNNER
+    RUNNER = fn
+
+
+def db():
+    con = sqlite3.connect(DBP, timeout=30)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def log(msg):
+    try:
+        con = db()
+        con.execute("INSERT INTO logs(ts,msg) VALUES(?,?)", (now(), "[dir] " + msg))
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+    print("[dir]", msg, flush=True)
+
+
+DEFAULT_META = {
+    "fps": FPS,
+    "aspect": "9:16",
+    "mp": 0.4,
+    "width": 480,
+    "height": 832,
+    "audio": "reference",          # reference | generate | silent
+    "cont": {"on": True, "frames": 22},
+    "adv": {
+        "cfg": 1.0, "steps": 25, "sampler": "res_multistep", "scheduler": "simple",
+        "shift_video": 12, "shift_audio": 3,
+        "clear_vram": True, "export_src": False,
+    },
+}
+
+
+def init():
+    os.makedirs(OUT, exist_ok=True)
+    con = db()
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS dir_projects(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT,
+        novel_id INT DEFAULT 0, ep_id INT DEFAULT 0, meta TEXT DEFAULT '{}', created TEXT, updated TEXT);
+    CREATE TABLE IF NOT EXISTS dir_shots(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INT, ord INT,
+        title TEXT, prompt TEXT DEFAULT '', negative TEXT DEFAULT '', dur REAL DEFAULT 5,
+        continuity INT DEFAULT 1, run_enabled INT DEFAULT 1, status TEXT DEFAULT 'idle',
+        video TEXT DEFAULT '', img TEXT DEFAULT '', note TEXT DEFAULT '', updated TEXT);
+    CREATE TABLE IF NOT EXISTS dir_slots(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INT,
+        shot_id INT DEFAULT 0, kind TEXT, idx INT, path TEXT DEFAULT '', asset_id INT DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS dir_tasks(id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INT, mode TEXT,
+        selection TEXT DEFAULT '[]', dry INT DEFAULT 1, status TEXT DEFAULT 'queued', progress INT DEFAULT 0,
+        note TEXT DEFAULT '', log TEXT DEFAULT '', result TEXT DEFAULT '{}', cancel INT DEFAULT 0,
+        created TEXT, updated TEXT);
+    CREATE INDEX IF NOT EXISTS ix_dir_shots ON dir_shots(project_id, ord);
+    CREATE INDEX IF NOT EXISTS ix_dir_slots ON dir_slots(project_id, shot_id);
+    """)
+    con.commit()
+    con.close()
+
+
+# ---------- 小工具 ----------
+
+def _j(raw, d=None):
+    if not raw:
+        return d if d is not None else {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return d if d is not None else {}
+
+
+def _deep(a, b):
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return b
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = _deep(a.get(k), v) if isinstance(v, dict) else v
+    return out
+
+
+def meta_of(row):
+    m = _deep(DEFAULT_META, _j(row["meta"] if row is not None else None, {}))
+    for k in ("width", "height"):
+        m[k] = int(m.get(k) or 0)
+    m["mp"] = float(m.get("mp") or 0.4)
+    return m
+
+
+def frames_for(sec):
+    """H3 帧数网格：5 + 17k。"""
+    f = int(round(max(5.0 / FPS, float(sec or 0)) * FPS))
+    if f < 5:
+        return 5
+    k = int(round((f - 5) / 17.0))
+    return max(5, 5 + 17 * k)
+
+
+SIZES = {
+    ("9:16", 0.2): (320, 608), ("9:16", 0.3): (416, 736), ("9:16", 0.4): (480, 832),
+    ("9:16", 0.5): (544, 928), ("9:16", 0.6): (576, 1024), ("9:16", 0.7): (640, 1120),
+    ("9:16", 0.8): (672, 1184), ("9:16", 1.0): (736, 1344),
+    ("16:9", 0.4): (864, 480), ("16:9", 0.6): (1056, 608), ("16:9", 0.8): (1216, 672),
+    ("16:9", 1.0): (1376, 768),
+    ("1:1", 0.4): (640, 640), ("1:1", 0.6): (768, 768), ("1:1", 0.8): (896, 896),
+}
+
+
+def size_of(m):
+    key = (m.get("aspect") or "9:16", round(float(m.get("mp") or 0.4), 2))
+    if key in SIZES:
+        return SIZES[key]
+    if m.get("width") and m.get("height"):
+        return int(m["width"]), int(m["height"])
+    return 480, 832
+
+
+# ---------- 读 ----------
+
+def list_projects():
+    con = db()
+    rows = [dict(r) for r in con.execute("SELECT * FROM dir_projects ORDER BY id DESC")]
+    for r in rows:
+        r["shots"] = con.execute("SELECT COUNT(*) c FROM dir_shots WHERE project_id=?", (r["id"],)).fetchone()["c"]
+        r["done"] = con.execute("SELECT COUNT(*) c FROM dir_shots WHERE project_id=? AND status='done'", (r["id"],)).fetchone()["c"]
+        r["meta"] = meta_of(r)
+    con.close()
+    return rows
+
+
+def bundle(pid):
+    con = db()
+    p = con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return None
+    p = dict(p)
+    m = meta_of(p)
+    p["meta"] = m
+    shots = [dict(r) for r in con.execute("SELECT * FROM dir_shots WHERE project_id=? ORDER BY ord", (pid,))]
+    slots = [dict(r) for r in con.execute("SELECT * FROM dir_slots WHERE project_id=?", (pid,))]
+    assets = [dict(r) for r in con.execute(
+        "SELECT id,kind,name,look,ref,portrait,card,single,voice,locked FROM assets WHERE novel_id=? ORDER BY kind,id",
+        (p["novel_id"],))] if p["novel_id"] else []
+    con.close()
+
+    smap = {}
+    for s in slots:
+        smap[(s["shot_id"], s["kind"], s["idx"])] = s
+
+    def pack(shot_id):
+        g = {}
+        for kind, n in (("image", 9), ("video", 3), ("audio", 3)):
+            g[kind] = []
+            for i in range(1, n + 1):
+                row = smap.get((shot_id, kind, i))
+                g[kind].append({"idx": i, "path": (row or {}).get("path") or "",
+                                "asset_id": (row or {}).get("asset_id") or 0})
+        return g
+
+    cont_on = bool(m["cont"]["on"])
+    ov = float(m["cont"]["frames"]) / FPS
+    end_prev = 0.0
+    for i, s in enumerate(shots):
+        dur = float(s["dur"] or 5)
+        start = end_prev - (ov if (i > 0 and s["continuity"] and cont_on) else 0)
+        start = max(0.0, start)
+        s["start"] = round(start, 3)
+        s["end"] = round(start + dur, 3)
+        s["frames"] = frames_for(dur)
+        end_prev = s["end"]
+        s["slots"] = pack(s["id"])
+    total = round(end_prev, 3)
+    return {"project": p, "shots": shots, "common": pack(0), "total": total,
+            "count": len(shots), "run": sum(1 for s in shots if s["run_enabled"]),
+            "assets": assets, "out": OUT}
+
+
+def task_get(tid):
+    con = db()
+    r = con.execute("SELECT * FROM dir_tasks WHERE id=?", (tid,)).fetchone()
+    con.close()
+    if not r:
+        return None
+    d = dict(r)
+    d["selection"] = _j(d.get("selection"), [])
+    d["result"] = _j(d.get("result"), {})
+    return d
+
+
+def tasks_of(pid):
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT * FROM dir_tasks WHERE project_id=? ORDER BY id DESC LIMIT 30", (pid,))]
+    con.close()
+    for r in rows:
+        r["selection"] = _j(r.get("selection"), [])
+    return rows
+
+
+def episodes():
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        """SELECT e.id,e.no,e.title,n.name novel_name,
+           (SELECT COUNT(*) FROM shots s WHERE s.ep_id=e.id) shots
+           FROM eps e LEFT JOIN novels n ON n.id=e.novel_id ORDER BY e.id""")]
+    con.close()
+    return rows
+
+
+# ---------- 写 ----------
+
+def save_project(body):
+    pid = int(body.get("id") or 0)
+    con = db()
+    if pid:
+        row = con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone()
+        if not row:
+            con.close()
+            return {"error": "no project"}
+        meta = _deep(meta_of(row), body.get("meta") or {})
+        name = body.get("name", row["name"])
+        con.execute("UPDATE dir_projects SET name=?,novel_id=?,ep_id=?,meta=?,updated=? WHERE id=?",
+                    (name, int(body.get("novel_id", row["novel_id"]) or 0),
+                     int(body.get("ep_id", row["ep_id"]) or 0),
+                     json.dumps(meta, ensure_ascii=False), now(), pid))
+        con.commit()
+        con.close()
+        return {"id": pid}
+    meta = _deep(DEFAULT_META, body.get("meta") or {})
+    cur = con.execute("INSERT INTO dir_projects(name,novel_id,ep_id,meta,created,updated) VALUES(?,?,?,?,?,?)",
+                      (body.get("name") or "导演台项目", int(body.get("novel_id") or 0),
+                       int(body.get("ep_id") or 0), json.dumps(meta, ensure_ascii=False), now(), now()))
+    pid = cur.lastrowid
+    con.commit()
+    con.close()
+    add_shot(pid, 0)
+    return {"id": pid}
+
+
+def _reord(con, pid):
+    for i, r in enumerate(con.execute("SELECT id FROM dir_shots WHERE project_id=? ORDER BY ord,id", (pid,))):
+        con.execute("UPDATE dir_shots SET ord=? WHERE id=?", (i, r["id"]))
+
+
+def add_shot(pid, at=None):
+    con = db()
+    n = con.execute("SELECT COUNT(*) c FROM dir_shots WHERE project_id=?", (pid,)).fetchone()["c"]
+    ordv = n if at is None else max(0, min(int(at), n))
+    con.execute("UPDATE dir_shots SET ord=ord+1 WHERE project_id=? AND ord>=?", (pid, ordv))
+    cur = con.execute("INSERT INTO dir_shots(project_id,ord,title,prompt,dur,continuity,run_enabled,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (pid, ordv, "镜头 %02d" % (ordv + 1), "", 5.0, 1 if ordv else 0, 1, now()))
+    sid = cur.lastrowid
+    con.commit()
+    con.close()
+    return sid
+
+
+def copy_shot(pid, sid):
+    con = db()
+    s = con.execute("SELECT * FROM dir_shots WHERE id=? AND project_id=?", (sid, pid)).fetchone()
+    if not s:
+        con.close()
+        return {"error": "no shot"}
+    con.execute("UPDATE dir_shots SET ord=ord+1 WHERE project_id=? AND ord>?", (pid, s["ord"]))
+    cur = con.execute("INSERT INTO dir_shots(project_id,ord,title,prompt,negative,dur,continuity,run_enabled,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)",
+                      (pid, s["ord"] + 1, s["title"] + " 副本", s["prompt"], s["negative"],
+                       s["dur"], s["continuity"], s["run_enabled"], now()))
+    nid = cur.lastrowid
+    for r in con.execute("SELECT kind,idx,path,asset_id FROM dir_slots WHERE project_id=? AND shot_id=?", (pid, sid)):
+        con.execute("INSERT INTO dir_slots(project_id,shot_id,kind,idx,path,asset_id) VALUES(?,?,?,?,?,?)",
+                    (pid, nid, r["kind"], r["idx"], r["path"], r["asset_id"]))
+    _reord(con, pid)
+    con.commit()
+    con.close()
+    return {"id": nid}
+
+
+def del_shot(pid, sid):
+    con = db()
+    con.execute("DELETE FROM dir_shots WHERE id=? AND project_id=?", (sid, pid))
+    con.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=?", (pid, sid))
+    _reord(con, pid)
+    con.commit()
+    con.close()
+    return {"ok": True}
+
+
+def save_shot(pid, body):
+    sid = int(body["id"])
+    fields = {}
+    for k in ("title", "prompt", "negative", "note"):
+        if k in body:
+            fields[k] = body[k]
+    if "dur" in body:
+        fields["dur"] = max(1.0, float(body["dur"]))
+    for k in ("continuity", "run_enabled"):
+        if k in body:
+            fields[k] = 1 if body[k] else 0
+    if "img" in body:
+        fields["img"] = body["img"]
+    con = db()
+    if fields:
+        q = ",".join("%s=?" % k for k in fields)
+        con.execute("UPDATE dir_shots SET %s,updated=? WHERE id=? AND project_id=?" % q,
+                    (*fields.values(), now(), sid, pid))
+    con.commit()
+    con.close()
+    return {"ok": True}
+
+
+def move_shot(pid, sid, delta):
+    con = db()
+    s = con.execute("SELECT ord FROM dir_shots WHERE id=? AND project_id=?", (sid, pid)).fetchone()
+    if not s:
+        con.close()
+        return {"error": "no shot"}
+    a = s["ord"]
+    b = max(0, a + int(delta))
+    other = con.execute("SELECT id FROM dir_shots WHERE project_id=? AND ord=?", (pid, b)).fetchone()
+    if other:
+        con.execute("UPDATE dir_shots SET ord=? WHERE id=?", (a, other["id"]))
+        con.execute("UPDATE dir_shots SET ord=? WHERE id=?", (b, sid))
+    _reord(con, pid)
+    con.commit()
+    con.close()
+    return {"ok": True}
+
+
+def set_slot(pid, body):
+    sid = int(body.get("shot_id") or 0)
+    kind = body.get("kind") or "image"
+    idx = int(body.get("idx") or 0)
+    path = body.get("path") or ""
+    con = db()
+    if not path:
+        con.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=? AND kind=? AND idx=?",
+                    (pid, sid, kind, idx))
+        con.commit()
+        con.close()
+        return {"ok": True, "path": ""}
+    con.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=? AND kind=? AND idx=?",
+                (pid, sid, kind, idx))
+    con.execute("INSERT INTO dir_slots(project_id,shot_id,kind,idx,path,asset_id) VALUES(?,?,?,?,?,?)",
+                (pid, sid, kind, idx, path, int(body.get("asset_id") or 0)))
+    con.commit()
+    con.close()
+    return {"ok": True, "path": path}
+
+
+def project_from_ep(eid, name=None):
+    con = db()
+    ep = con.execute("SELECT * FROM eps WHERE id=?", (eid,)).fetchone()
+    if not ep:
+        con.close()
+        return {"error": "no ep"}
+    ep = dict(ep)
+    shots = [dict(r) for r in con.execute("SELECT * FROM shots WHERE ep_id=? ORDER BY no", (eid,))]
+    chars = [dict(r) for r in con.execute(
+        "SELECT id,name,single,portrait,card,ref,voice FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC,id",
+        (ep["novel_id"],))]
+    con.close()
+    pid = save_project({"name": name or ("第%d集 · %s" % (ep["no"], ep["title"])),
+                        "novel_id": ep["novel_id"], "ep_id": eid}).get("id")
+    con = db()
+    con.execute("DELETE FROM dir_shots WHERE project_id=?", (pid,))
+    con.commit()
+    con.close()
+    for i, s in enumerate(shots):
+        sid = add_shot(pid, i)
+        con = db()
+        con.execute("UPDATE dir_shots SET title=?,prompt=?,negative=?,dur=?,continuity=?,run_enabled=?,img=?,"
+                    "video=?,status=?,ord=?,updated=? WHERE id=?",
+                    ("镜 %02d" % s["no"], s.get("prompt") or "", "", float(s.get("dur") or 5),
+                     1 if i else 0, 1, s.get("img") or "",
+                     s.get("vir") or ("done" if s.get("status") == "video" else ""),
+                     "done" if s.get("status") == "video" else "idle", i, now(), sid))
+        con.commit()
+        con.close()
+        cast = (s.get("speaker") or "").strip()
+        pic = 1
+        for c in chars:
+            if cast and c["name"] == cast:
+                p = c.get("single") or c.get("portrait") or c.get("card") or c.get("ref") or ""
+                if p:
+                    set_slot(pid, {"shot_id": sid, "kind": "image", "idx": pic, "path": p, "asset_id": c["id"]})
+                    pic += 1
+        if s.get("img") and pic <= 9 and os.path.exists(s["img"]):
+            set_slot(pid, {"shot_id": sid, "kind": "image", "idx": pic, "path": s["img"]})
+    return {"id": pid, "shots": len(shots)}
+
+
+# ---------- 任务 ----------
+
+def _task_set(tid, **kw):
+    con = db()
+    sets = ", ".join("%s=?" % k for k in kw)
+    con.execute("UPDATE dir_tasks SET %s,updated=? WHERE id=?" % sets, (*kw.values(), now(), tid))
+    con.commit()
+    con.close()
+
+
+def _task_log(tid, line):
+    con = db()
+    r = con.execute("SELECT log FROM dir_tasks WHERE id=?", (tid,)).fetchone()
+    old = (r["log"] if r else "") or ""
+    lines = (old + "\n" + line).strip().splitlines()[-60:]
+    con.execute("UPDATE dir_tasks SET log=?,updated=? WHERE id=?", ("\n".join(lines), now(), tid))
+    con.commit()
+    con.close()
+
+
+def _dry_clip(path, w, h, sec, label):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    base = ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x14141c:s=%dx%d:r=%d:d=%.3f" % (w, h, FPS, sec),
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "%.3f" % sec]
+    vf = ("drawtext=text='%s':fontcolor=0xE8C070:fontsize=%d:x=(w-text_w)/2:y=(h-text_h)/2,"
+          "drawtext=text='%.2fs':fontcolor=0x8f7b66:fontsize=%d:x=(w-text_w)/2:y=h*0.62"
+          % (label, max(22, h // 16), sec, max(14, h // 34)))
+    with_mark = base + ["-vf", vf, "-c:v", "libx264", "-crf", "23", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-shortest", path]
+    r = subprocess.run(with_mark, capture_output=True, text=True)
+    if r.returncode == 0:
+        return path
+    r = subprocess.run(base + ["-c:v", "libx264", "-crf", "23", "-pix_fmt", "yuv420p",
+                               "-c:a", "aac", "-shortest", path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("ffmpeg 演练片失败: " + (r.stderr or "")[-300:])
+    return path
+
+
+def merge(pid, segs=None, w=None, h=None):
+    con = db()
+    shots = [dict(r) for r in con.execute("SELECT * FROM dir_shots WHERE project_id=? ORDER BY ord", (pid,))]
+    p = con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    con.close()
+    if not p:
+        return {"error": "no project"}
+    m = meta_of(p)
+    w, h = (w, h) if (w and h) else size_of(m)
+    files = segs or [s["video"] for s in shots if s["video"] and os.path.exists(s["video"])]
+    if not files:
+        return {"error": "没有可合并的分段"}
+    d = os.path.join(OUT, "p%03d" % pid)
+    os.makedirs(d, exist_ok=True)
+    lst = os.path.join(d, "concat.txt")
+    with open(lst, "w") as f:
+        for x in files:
+            f.write("file '%s'\n" % x.replace("'", "'\\''"))
+    out = os.path.join(d, "merged.mp4")
+    r = subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", out],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) < 1024:
+        inputs = []
+        for x in files:
+            inputs += ["-i", x]
+        filt = "".join("[%d:v]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1[v%d];"
+                       % (i, w, h, w, h, i) for i in range(len(files)))
+        filt += "".join("[v%d]" % i for i in range(len(files))) + "concat=n=%d:v=1:a=0[v]" % len(files)
+        r = subprocess.run(["ffmpeg", "-y"] + inputs + ["-filter_complex", filt, "-map", "[v]",
+                                                        "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p",
+                                                        out], capture_output=True, text=True)
+        if r.returncode != 0:
+            return {"error": "合并失败: " + (r.stderr or "")[-300:]}
+    for s in shots:
+        pass
+    return {"path": out, "n": len(files)}
+
+
+def start_run(body):
+    pid = int(body["project_id"])
+    mode = body.get("mode") or "all"
+    sel = [int(x) for x in (body.get("only") or [])]
+    dry = 1 if body.get("dry", 1) else 0
+    con = db()
+    p = con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    if not p:
+        con.close()
+        return {"error": "no project"}
+    shots = [dict(r) for r in con.execute("SELECT * FROM dir_shots WHERE project_id=? ORDER BY ord", (pid,))]
+    con.close()
+    if mode == "one" and sel:
+        picks = [s for s in shots if s["ord"] in sel]
+    else:
+        picks = [s for s in shots if s["run_enabled"]]
+    if not picks:
+        return {"error": "没有参与运行的镜头"}
+    con = db()
+    cur = con.execute("INSERT INTO dir_tasks(project_id,mode,selection,dry,status,note,created,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (pid, mode, json.dumps([s["ord"] for s in picks]), dry, "queued", "已入队", now(), now()))
+    tid = cur.lastrowid
+    con.commit()
+    con.close()
+    threading.Thread(target=_run, args=(tid, pid, [s["id"] for s in picks], dry), daemon=True).start()
+    log("导演台任务 #%d 入队：项目 %d，%d 镜，%s" % (tid, pid, len(picks), "演练" if dry else "真出片"))
+    return {"task": tid, "shots": len(picks), "dry": dry}
+
+
+def _run(tid, pid, sids, dry):
+    con = db()
+    p = dict(con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone())
+    m = meta_of(p)
+    w, h = size_of(m)
+    con.close()
+    d = os.path.join(OUT, "p%03d" % pid)
+    os.makedirs(d, exist_ok=True)
+    _task_set(tid, status="running", note="开始", progress=0)
+    segs = []
+    try:
+        for k, sid in enumerate(sids):
+            con = db()
+            t = con.execute("SELECT cancel FROM dir_tasks WHERE id=?", (tid,)).fetchone()
+            s = dict(con.execute("SELECT * FROM dir_shots WHERE id=?", (sid,)).fetchone())
+            con.close()
+            if t and t["cancel"]:
+                _task_set(tid, status="cancelled", note="已取消")
+                _task_log(tid, "取消于第 %d/%d 镜" % (k + 1, len(sids)))
+                log("导演台任务 #%d 取消" % tid)
+                return
+            dur = float(s["dur"] or 5)
+            seg = os.path.join(d, "seg%02d.mp4" % (s["ord"] + 1))
+            _task_set(tid, note="镜 %02d 生成中" % (s["ord"] + 1),
+                      progress=int(k * 100 / len(sids)))
+            _task_log(tid, "镜 %02d · %s · %.2fs · %d 帧 · %s"
+                      % (s["ord"] + 1, s["title"], dur, frames_for(dur), "演练" if dry else "真出片"))
+            if dry:
+                _dry_clip(seg, w, h, dur, "SHOT %02d" % (s["ord"] + 1))
+                note = "演练"
+            else:
+                if RUNNER is None:
+                    raise RuntimeError("真出片未接 runner")
+                got = RUNNER(p, s)
+                if not got or not os.path.exists(got):
+                    raise RuntimeError("runner 没有返回分段文件")
+                seg = got
+                note = "已出片"
+            con = db()
+            con.execute("UPDATE dir_shots SET video=?,status='done',note=?,updated=? WHERE id=?",
+                        (seg, note, now(), sid))
+            con.commit()
+            con.close()
+            segs.append(seg)
+            _task_log(tid, "镜 %02d 完成" % (s["ord"] + 1))
+        mg = merge(pid, w=w, h=h)
+        if mg.get("error"):
+            _task_set(tid, status="error", note=mg["error"], progress=100)
+            _task_log(tid, "合并失败：" + mg["error"])
+            return
+        _task_set(tid, status="done", note="完成", progress=100,
+                  result=json.dumps({"merged": mg["path"], "segs": segs}, ensure_ascii=False))
+        _task_log(tid, "合并完成 %s（%d 段）" % (mg["path"], mg["n"]))
+        log("导演台任务 #%d 完成，%d 段" % (tid, mg["n"]))
+    except Exception as e:
+        _task_set(tid, status="error", note=str(e)[:300], progress=100)
+        _task_log(tid, "失败：" + str(e)[:300])
+        log("导演台任务 #%d 失败：%s" % (tid, e))
+
+
+# ---------- 路由 ----------
+
+def api_get(path, qs):
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(qs).items()}
+    if path == "/api/dir/list":
+        return {"projects": list_projects(), "eps": episodes()}
+    if path == "/api/dir/project":
+        pid = int(q.get("id") or 0)
+        return bundle(pid) or {"error": "no project"}
+    if path == "/api/dir/task":
+        return task_get(int(q.get("id") or 0)) or {"error": "no task"}
+    if path == "/api/dir/tasks":
+        return {"tasks": tasks_of(int(q.get("project_id") or 0))}
+    if path == "/api/dir/preview":
+        pid = int(q.get("id") or 0)
+        return merge(pid)
+    return None
+
+
+def api_post(path, body):
+    if path == "/api/dir/project":
+        return save_project(body)
+    if path == "/api/dir/project/del":
+        pid = int(body.get("id") or 0)
+        con = db()
+        con.execute("DELETE FROM dir_projects WHERE id=?", (pid,))
+        con.execute("DELETE FROM dir_shots WHERE project_id=?", (pid,))
+        con.execute("DELETE FROM dir_slots WHERE project_id=?", (pid,))
+        con.commit()
+        con.close()
+        return {"ok": True}
+    if path == "/api/dir/project/from_ep":
+        return project_from_ep(int(body["ep_id"]), body.get("name"))
+    if path == "/api/dir/shot":
+        pid = int(body["project_id"])
+        op = body.get("op") or "add"
+        if op == "add":
+            return {"id": add_shot(pid, body.get("at"))}
+        if op == "copy":
+            return copy_shot(pid, int(body["id"]))
+        if op == "del":
+            return del_shot(pid, int(body["id"]))
+        if op == "save":
+            return save_shot(pid, body)
+        if op == "move":
+            return move_shot(pid, int(body["id"]), int(body.get("delta") or 0))
+        return {"error": "bad op"}
+    if path == "/api/dir/slot":
+        return set_slot(int(body["project_id"]), body)
+    if path == "/api/dir/run":
+        return start_run(body)
+    if path == "/api/dir/cancel":
+        tid = int(body["task_id"])
+        con = db()
+        con.execute("UPDATE dir_tasks SET cancel=1,updated=? WHERE id=?", (now(), tid))
+        con.commit()
+        con.close()
+        return {"ok": True}
+    if path == "/api/dir/merge":
+        return merge(int(body["project_id"]))
+    return None
