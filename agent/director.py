@@ -192,8 +192,7 @@ def bundle(pid):
     end_prev = 0.0
     for i, s in enumerate(shots):
         dur = float(s["dur"] or 5)
-        start = end_prev - (ov if (i > 0 and s["continuity"] and cont_on) else 0)
-        start = max(0.0, start)
+        start = end_prev          # 分段各自独立出，合并即首尾相加；连续帧只作出片引导，不剪时间线
         s["start"] = round(start, 3)
         s["end"] = round(start + dur, 3)
         s["frames"] = frames_for(dur)
@@ -352,6 +351,57 @@ def save_shot(pid, body):
     return {"ok": True}
 
 
+def _chars_of(pid):
+    con = db()
+    p = con.execute("SELECT novel_id FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    rows = []
+    if p and p["novel_id"]:
+        rows = [dict(r) for r in con.execute(
+            "SELECT id,name,single,portrait,card,ref FROM assets WHERE kind='character' AND novel_id=? ORDER BY locked DESC,id",
+            (p["novel_id"],))]
+    con.close()
+    return rows
+
+
+def bind_from_prompt(pid, sid, prompt):
+    """按【入画】把人物图挂进 1..N 号图位；只填空槽，不覆盖已绑的。"""
+    m = re.search(r"【入画】([^；]*)", prompt or "")
+    if not m:
+        return 0
+    if "无人" in m.group(1) or "空镜" in m.group(1):
+        return 0
+    names = [x for x in re.split(r"[、，,／/ ]+", m.group(1)) if x]
+    if not names:
+        return 0
+    chars = _chars_of(pid)
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT idx,asset_id,path FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image' AND path<>''", (pid, sid))]
+    con.close()
+    used = {int(r["idx"]) for r in rows}
+    bound = {int(r["asset_id"] or 0) for r in rows}
+    k = 0
+    for nm in names:
+        cand = [c for c in chars if c["name"] == nm]
+        if not cand:
+            continue
+        c = max(cand, key=lambda x: x["id"])
+        if int(c["id"]) in bound:      # 这个人已经在这镜里，不重复占位
+            continue
+        img = c.get("single") or c.get("portrait") or c.get("card") or c.get("ref") or ""
+        if not img:
+            continue
+        while (k + 1) in used and k < 9:
+            k += 1
+        if k >= 9:
+            break
+        k += 1
+        set_slot(pid, {"shot_id": sid, "kind": "image", "idx": k, "path": img, "asset_id": c["id"]})
+        used.add(k)
+        bound.add(int(c["id"]))
+    return k
+
+
 def sync_ep(eid, name=None):
     """把剧集的最新分镜同步进导演台项目：有则更新，没有则新建，多出来的删掉。
     已有片子的镜头保留 video/status/slots，只更新提示词和时长。"""
@@ -377,6 +427,7 @@ def sync_ep(eid, name=None):
         if i in have:
             save_shot(pid, {"id": have[i]["id"], "prompt": s.get("prompt") or "",
                             "dur": float(s.get("dur") or 5)})
+            bind_from_prompt(pid, have[i]["id"], s.get("prompt") or "")
         else:
             sid = add_shot(pid, nold)
             con = db()
@@ -386,6 +437,7 @@ def sync_ep(eid, name=None):
             con.commit()
             con.close()
             nold += 1
+            bind_from_prompt(pid, sid, s.get("prompt") or "")
     for ordv, row in have.items():
         if ordv >= len(shots):
             del_shot(pid, row["id"])
