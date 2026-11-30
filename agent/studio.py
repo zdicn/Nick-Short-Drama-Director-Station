@@ -7,7 +7,7 @@
 关键文件：/root/nike/studio.db、/root/nike/studio/img/、/root/nike/providers.json
 """
 
-import base64, json, os, re, shutil, sqlite3, subprocess, threading, time, urllib.request, urllib.error, urllib.parse
+import base64, json, os, re, shutil, sqlite3, subprocess, threading, time, urllib.request, urllib.error, urllib.parse, zlib
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
 
@@ -72,6 +72,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS shots(id INTEGER PRIMARY KEY AUTOINCREMENT, ep_id INT, no INT, dur INT,
                                      speaker TEXT, line TEXT, prompt TEXT, img TEXT DEFAULT '',
                                      vir TEXT DEFAULT '', status TEXT DEFAULT 'ready', updated TEXT);
+    CREATE TABLE IF NOT EXISTS asset_variants(id INTEGER PRIMARY KEY AUTOINCREMENT, asset_id INT,
+                                     label TEXT, look TEXT, path TEXT DEFAULT '', created TEXT);
     """)
     have = {r[1] for r in con.execute("PRAGMA table_info(assets)")}
     for c in ("ref", "single"):
@@ -284,6 +286,9 @@ def single_prompt(kind, name, look):
     if kind == "scene":
         return ("单张场景素材图，无人入镜，平视视角；" + (look or "古风室内，木质梁柱与青砖地面，窗棂漏光") +
                 "；" + name + "；画面干净，光线均匀，无文字无人物")
+    if kind == "character":
+        return ("单张人物定妆素材图，全身立姿，人物居中，脚部完整入画，纯浅灰背景，平光均匀，无文字无道具；"
+                + name + "；" + (look or "二十岁上下古典东方人物，古装"))
     return ("单张道具素材图，纯浅灰背景，正侧面 45 度视角，物件完整不裁切，材质与纹样清晰，无投影干扰；"
             + name + "；" + (look or "古风器物，做旧材质") + "；不写任何文字")
 
@@ -368,7 +373,8 @@ def run_job(jid):
     con.close()
     set_job(jid, "running")
     fn = {"split": do_split, "shots": do_shots, "extract": do_extract, "gen": do_gen,
-          "shotimg": do_shot_img, "auto": do_auto, "video": do_video, "inframe": do_inframe, "bootstrap": boot.do_bootstrap}[j["kind"]]
+          "shotimg": do_shot_img, "auto": do_auto, "video": do_video, "inframe": do_inframe,
+          "bootstrap": boot.do_bootstrap, "variant": do_variant}[j["kind"]]
     try:
         fn(jid, j["ref"])
         set_job(jid, "done")
@@ -1039,6 +1045,42 @@ def do_extract(jid, eid):
     con.commit()
     con.close()
     log("第 %d 集触发提取：全书 %d 集、%d 字，入库 %d 个资产" % (ep["no"], n_ep, len(alltext), len(items)))
+
+
+def do_variant(jid, aid):
+    con = db()
+    j = con.execute("SELECT note FROM jobs WHERE id=?", (jid,)).fetchone()
+    con.close()
+    try:
+        tag = json.loads(j["note"] or "{}")
+    except Exception:
+        tag = {}
+    run_variant(aid, tag.get("label") or "变体", tag.get("look") or "")
+
+
+def run_variant(aid, label, look_add):
+    """同一人物换装：拿基准定妆图当身份锚，只改服装；seed 与基准一致，尽量不换脸。"""
+    con = db()
+    a = con.execute("SELECT * FROM assets WHERE id=?", (aid,)).fetchone()
+    con.close()
+    base = a["single"] or a["portrait"] or ""
+    if not base:
+        raise RuntimeError("%s 还没有基准定妆图，先出定妆再出换装" % a["name"])
+    look = (a["look"] or look_for(a["name"], a["sex"])) + "。服装状态：" + (look_add or label) + "，发型与脸部保持不变"
+    prompt = ("以 <image1> 里的同一人物为准：脸型、五官、发型发饰、身形、站姿、镜头角度、浅灰背景全部照抄不变，"
+              "只把身上的衣服替换为：「%s」；全身立姿，双脚完整入画；画面内不出现任何文字" % (look_add or label))
+    safe = re.sub(r"[^\w]", "", label)[:12]
+    out = os.path.join(IMGDIR, "a%02d_%s_var_%s.png" % (aid, re.sub(r"[^\w]", "", a["name"]), safe))
+    pid = comfy_post(gen_graph(prompt, SQ, SQ,
+                               seed=1000 + aid + zlib.crc32(label.encode()) % 997, ref=[base]))
+    h_ = comfy_wait(pid)
+    comfy_pull(h_, out)
+    con = db()
+    con.execute("INSERT INTO asset_variants(asset_id,label,look,path,created) VALUES(?,?,?,?,?)",
+                (aid, label, look_add or label, out, now()))
+    con.commit()
+    con.close()
+    log("资产 %s 换装图 %s 完成" % (a["name"], label))
 
 
 def do_gen(jid, aid):
@@ -1968,6 +2010,10 @@ class H(BaseHTTPRequestHandler):
                 con.close()
                 log("人物 %s 锁定" % body["id"] if locked else "人物 %s 解锁" % body["id"])
                 return self._send(200, {"ok": True, "locked": locked})
+            if p == "/api/asset/variant":
+                note = json.dumps({"label": body.get("label") or "变体",
+                                   "look": body.get("look") or ""}, ensure_ascii=False)
+                return self._send(200, {"job": enqueue("variant", int(body["asset_id"]), "gpu", note)})
             if p == "/api/asset/voice":
                 con = db()
                 con.execute("UPDATE assets SET voice=?, voice_text=? WHERE id=?",

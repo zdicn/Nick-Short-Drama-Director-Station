@@ -84,9 +84,68 @@ def init():
         created TEXT, updated TEXT);
     CREATE INDEX IF NOT EXISTS ix_dir_shots ON dir_shots(project_id, ord);
     CREATE INDEX IF NOT EXISTS ix_dir_slots ON dir_slots(project_id, shot_id);
+    CREATE TABLE IF NOT EXISTS dir_registry(id INTEGER PRIMARY KEY AUTOINCREMENT, novel_id INT,
+        key TEXT, label TEXT, idx INT, path TEXT DEFAULT '', asset_id INT DEFAULT 0,
+        created TEXT, updated TEXT, UNIQUE(novel_id, key));
     """)
     con.commit()
     con.close()
+
+
+def registry(nid):
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT * FROM dir_registry WHERE novel_id=? ORDER BY idx", (nid,))]
+    con.close()
+    return rows
+
+
+FLOOR = {"character": 1, "scene": 100, "prop": 200}
+
+
+def registry_add(nid, key, label, path, asset_id=0, kind="character"):
+    """全局素材编号：同一 key 永远用同一个号；新状态才占新号，绝不覆盖旧号。
+    人物从 image1 连续排，场景从 100、道具从 200 起，互不插队。"""
+    con = db()
+    row = con.execute("SELECT * FROM dir_registry WHERE novel_id=? AND key=?", (nid, key)).fetchone()
+    if row:
+        if path and path != row["path"]:
+            con.execute("UPDATE dir_registry SET path=?, label=?, updated=? WHERE id=?",
+                        (path, label, now(), row["id"]))
+            con.commit()
+        con.close()
+        d = dict(row)
+        d["path"] = path or d["path"]
+        d["reused"] = True
+        return d
+    floor = FLOOR.get(kind, 1)
+    used = {int(r["idx"]) for r in con.execute("SELECT idx FROM dir_registry WHERE novel_id=?", (nid,))}
+    i = floor
+    while i in used:
+        i += 1
+    cur = con.execute("INSERT INTO dir_registry(novel_id,key,label,idx,path,asset_id,created,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (nid, key, label, i, path, asset_id, now(), now()))
+    con.commit()
+    con.close()
+    return {"idx": i, "key": key, "label": label, "path": path, "asset_id": asset_id, "reused": False}
+
+
+def registry_ensure(nid):
+    """按资产表的既有顺序（提取时就按戏份排好，主角在前）依次占号。"""
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT id,kind,name,single,portrait FROM assets WHERE novel_id=? ORDER BY id", (nid,))]
+    con.close()
+    out = []
+    for a in rows:
+        img = a["single"] or a["portrait"]
+        if not img:
+            continue
+        reg = registry_add(nid, "asset:%d" % a["id"], a["name"], img, a["id"], a["kind"])
+        reg["kind"] = a["kind"]
+        out.append(reg)
+    return out
 
 
 # ---------- 小工具 ----------
@@ -534,21 +593,23 @@ def project_from_ep(eid, name=None):
 # ---------- 任务 ----------
 
 def _task_set(tid, **kw):
-    con = db()
-    sets = ", ".join("%s=?" % k for k in kw)
-    con.execute("UPDATE dir_tasks SET %s,updated=? WHERE id=?" % sets, (*kw.values(), now(), tid))
-    con.commit()
-    con.close()
+    with _LOCK:
+        con = db()
+        sets = ", ".join("%s=?" % k for k in kw)
+        con.execute("UPDATE dir_tasks SET %s,updated=? WHERE id=?" % sets, (*kw.values(), now(), tid))
+        con.commit()
+        con.close()
 
 
 def _task_log(tid, line):
-    con = db()
-    r = con.execute("SELECT log FROM dir_tasks WHERE id=?", (tid,)).fetchone()
-    old = (r["log"] if r else "") or ""
-    lines = (old + "\n" + line).strip().splitlines()[-60:]
-    con.execute("UPDATE dir_tasks SET log=?,updated=? WHERE id=?", ("\n".join(lines), now(), tid))
-    con.commit()
-    con.close()
+    with _LOCK:
+        con = db()
+        r = con.execute("SELECT log FROM dir_tasks WHERE id=?", (tid,)).fetchone()
+        old = (r["log"] if r else "") or ""
+        lines = (old + "\n" + line).strip().splitlines()[-60:]
+        con.execute("UPDATE dir_tasks SET log=?,updated=? WHERE id=?", ("\n".join(lines), now(), tid))
+        con.commit()
+        con.close()
 
 
 def _dry_clip(path, w, h, sec, label):
@@ -676,6 +737,7 @@ def _assets_of(nid):
 
 
 def _auto(tid, pid, eid, dry):
+    """并行工序：文本路（提取→出人设图→锁定）与 分镜路（LLM 写镜头）同时跑，最后汇合出片。"""
     _task_set(tid, status="running", note="准备", progress=2)
     try:
         con = db()
@@ -683,51 +745,73 @@ def _auto(tid, pid, eid, dry):
         nid = int((row["novel_id"] if row else 0) or 0)
         con.close()
 
-        # 1) 提取人物 / 场景
-        as_ = _assets_of(nid) if nid else []
-        if not as_:
-            _task_log(tid, "没有资产，先提取人物与场景（LLM）")
-            j = _hpost(BASE + "/api/extract", {"ep_id": eid})
-            _wait_job(int(j.get("job") or 0), tid, "提取", 900)
-            _task_set(tid, progress=20)
-            as_ = _assets_of(nid)
-        _task_log(tid, "资产 %d 条（人物 %d）" % (len(as_), sum(1 for a in as_ if a["kind"] == "character")))
+        assets = _assets_of(nid) if nid else []
+        need_extract = not assets
+        need_shots = _ep_shot_count(eid) == 0
 
-        # 2) 做人设图（只补没有定妆单图的）
-        todo = [a for a in as_ if not a["single"]]
-        if todo:
-            _task_log(tid, "补人设图 %d 张（每张约 30–60 秒）" % len(todo))
-            for k, a in enumerate(todo):
+        j_shots = 0
+        if need_shots:
+            j_shots = int(_hpost(BASE + "/api/shots", {"ep_id": eid}).get("job") or 0)
+            _task_log(tid, "分镜脚本已提交（文本路并行跑）")
+        else:
+            _task_log(tid, "分镜已有 %d 镜，直接复用" % _ep_shot_count(eid))
+
+        errs = []
+
+        def lane_asset():
+            try:
+                if need_extract:
+                    _task_log(tid, "提取人物与场景（文本路）")
+                    j = int(_hpost(BASE + "/api/extract", {"ep_id": eid}).get("job") or 0)
+                    _wait_job(j, tid, "提取", 900)
+                a_all = _assets_of(nid)
+                _task_log(tid, "资产 %d 条（人物 %d）" % (len(a_all), sum(1 for a in a_all if a["kind"] == "character")))
+                todo = [a for a in a_all if not a["single"]]
+                if todo:
+                    _task_log(tid, "出人设图 %d 张（GPU 路，与分镜并行）" % len(todo))
+                    for k, a in enumerate(todo):
+                        try:
+                            j = int(_hpost(BASE + "/api/gen", {"asset_id": a["id"], "mode": "single"}).get("job") or 0)
+                            _wait_job(j, tid, "人设 %s" % a["name"], 600)
+                        except Exception as e:
+                            _task_log(tid, "人设 %s 失败跳过：%s" % (a["name"], str(e)[:100]))
+                        _task_set(tid, progress=10 + int(28 * (k + 1) / max(1, len(todo))), note="出人设图")
+                for a in _assets_of(nid):
+                    if a["single"]:
+                        _hpost(BASE + "/api/asset/lock", {"id": a["id"], "locked": True})
+                _task_log(tid, "资产已锁定")
                 try:
-                    j = _hpost(BASE + "/api/gen", {"asset_id": a["id"], "mode": "single"})
-                    _wait_job(int(j.get("job") or 0), tid, "人设 %s" % a["name"], 600)
+                    regs = registry_ensure(nid)
+                    _task_log(tid, "全局编号：" + "，".join(
+                        "image%d=%s" % (r["idx"], r["label"]) for r in regs))
                 except Exception as e:
-                    _task_log(tid, "人设 %s 出图失败，跳过：%s" % (a["name"], str(e)[:120]))
-                _task_set(tid, progress=20 + int(15 * (k + 1) / max(1, len(todo))))
+                    _task_log(tid, "编号登记失败：%s" % str(e)[:100])
+            except Exception as e:
+                errs.append(e)
 
-        # 3) 锁定 + 关联
-        for a in _assets_of(nid):
-            if a["single"]:
-                _hpost(BASE + "/api/asset/lock", {"id": a["id"], "locked": True})
-        _task_log(tid, "资产已锁定")
-        _task_set(tid, progress=38)
+        def lane_shots():
+            try:
+                _wait_job(j_shots, tid, "分镜", 1500)
+                _task_log(tid, "分镜完成 %d 镜" % _ep_shot_count(eid))
+            except Exception as e:
+                errs.append(e)
 
-        # 4) 写分镜剧本（LLM，仅在为空时）
-        n = _ep_shot_count(eid)
-        _task_log(tid, "集 %d 现有分镜 %d 镜" % (eid, n))
-        if n == 0:
-            _task_log(tid, "分镜为空，提交分镜任务（LLM，约 4–6 分钟）")
-            j = _hpost(BASE + "/api/shots", {"ep_id": eid})
-            _wait_job(int(j.get("job") or 0), tid, "分镜", 1200)
-            n = _ep_shot_count(eid)
-            _task_log(tid, "分镜完成 %d 镜" % n)
+        t1 = threading.Thread(target=lane_asset, daemon=True)
+        t1.start()
+        t2 = None
+        if j_shots:
+            t2 = threading.Thread(target=lane_shots, daemon=True)
+            t2.start()
+        t1.join()
+        if t2:
+            t2.join()
+        if errs:
+            raise errs[0]
 
-        # 5) 同步导演台 + 自动绑人
         r = sync_ep(eid)
         _task_log(tid, "导演台同步：%d 镜（新建 %s）" % (r.get("shots") or 0, r.get("created")))
         _task_set(tid, progress=55, note="逐镜出片")
 
-        # 6) 逐镜出片 + 合并
         con = db()
         ids = [x["id"] for x in con.execute(
             "SELECT id FROM dir_shots WHERE project_id=? AND run_enabled=1 ORDER BY ord", (pid,))]
@@ -739,6 +823,37 @@ def _auto(tid, pid, eid, dry):
     except Exception as e:
         _task_set(tid, status="error", note=str(e)[:300], progress=100)
         _task_log(tid, "自动流程中断：" + str(e)[:300])
+
+
+def make_variant(body):
+    """换装：同一人物新出一张，全局编号只增不覆盖；穿回旧装时沿用原号。"""
+    aid = int(body["asset_id"])
+    label = body.get("label") or "变体"
+    look = body.get("look") or ""
+    j = int(_hpost(BASE + "/api/asset/variant",
+                   {"asset_id": aid, "label": label, "look": look}).get("job") or 0)
+    t0 = time.time()
+    while True:
+        st = _hget(BASE + "/api/state")
+        row = next((x for x in (st.get("jobs") or []) if int(x["id"]) == j), None)
+        if row and row["status"] in ("done", "error"):
+            if row["status"] == "error":
+                return {"error": row.get("note") or "换装出图失败"}
+            break
+        if time.time() - t0 > 300:
+            return {"error": "换装出图超时"}
+        time.sleep(3)
+    con = db()
+    r = con.execute("SELECT path FROM asset_variants WHERE asset_id=? AND label=? ORDER BY id DESC",
+                    (aid, label)).fetchone()
+    a = con.execute("SELECT name,novel_id,kind FROM assets WHERE id=?", (aid,)).fetchone()
+    con.close()
+    if not r:
+        return {"error": "没拿到换装图"}
+    nid = int(body.get("novel_id") or (a["novel_id"] if a else 0) or 0)
+    reg = registry_add(nid, "asset:%d:var:%s" % (aid, label), "%s·%s" % (a["name"], label), r["path"], aid,
+                       a["kind"] if a else "character")
+    return {"ok": True, "idx": reg["idx"], "path": reg["path"], "label": reg["label"], "reused": reg["reused"]}
 
 
 def start_run(body):
@@ -847,6 +962,8 @@ def api_get(path, qs):
     if path == "/api/dir/preview":
         pid = int(q.get("id") or 0)
         return merge(pid)
+    if path == "/api/dir/registry":
+        return {"items": registry(int(q.get("novel") or 0))}
     return None
 
 
@@ -886,6 +1003,11 @@ def api_post(path, body):
         return start_run(body)
     if path == "/api/dir/auto":
         return start_auto(body)
+    if path == "/api/dir/variant":
+        return make_variant(body)
+    if path == "/api/dir/registry":
+        return registry_add(int(body["novel_id"]), body["key"], body.get("label") or "",
+                            body.get("path") or "", int(body.get("asset_id") or 0))
     if path == "/api/dir/cancel":
         tid = int(body["task_id"])
         con = db()
