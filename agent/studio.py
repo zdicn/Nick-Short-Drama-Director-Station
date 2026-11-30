@@ -783,7 +783,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
         '"lines":"[{speaker,line}] 一镜多人对话用，最多 3 句；单人留空数组",',
         '"start":"第 0 秒入画那个人身上的具体状态",',
         '"body":"30-60字，只写这一镜唯一一个主动作",',
-        '"cast":"本镜入画的人，写 名字(image编号)，编号只能从资产库清单里取；同一人换装就换到对应服装的编号",',
+        '"cast":"本镜入画的人，只写名字；本镜换装才在后面加·服装状态，如 苏清鸢·凤冠霞帔。禁止写 image 编号",',
         '"line":"原文台词逐字，没人说话留空",',
         '"prop":"本镜主道具，最多 2 个",',
         '"end":"本镜结束时最显眼的状态",',
@@ -800,9 +800,9 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
            "4) 台词逐字取自原文，不新编；\n"
            "5) 最后一镜停在悬念，动作悬停后切黑；\n"
            "6) 场景限定在同一处连续空间；\n"
-           "7) cast 里每个人后面必须带他这套衣服的资产库编号，写成 苏清鸢(image1)；"
-           "编号从下面清单里挑，剧情换装就换成那套的编号，穿回原装就用回原编号，不许编不存在的号。\n"
-           "可用人物：%s；本集主道具：%s。\n资产库编号清单：%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
+           "7) cast 只写名字；这一镜要换装，就写 名字·服装状态（如 苏清鸢·凤冠霞帔），"
+           "服装状态从下面资产库清单里挑，没有的那套就别写。禁止自己写 image 编号，编号由系统按资产库分配。\n"
+           "可用人物：%s；本集主道具：%s。\n资产库（人物可用的服装状态）：%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
            % (len(text), int(_est), _s0, _s1, _nmin, _nmax,
               "、".join(PROJ.P.get("stages") or []), "".join(schema),
               "、".join(cast) or "主角", prop or "无", index_txt or "（暂无，先写名字即可）",
@@ -814,8 +814,11 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
     for r in rows:
         c = r.get("cast") or ""
         c = "、".join(map(str, c)) if isinstance(c, list) else str(c).strip()
+        c = re.sub(r"[（(]image\d+[）)]", "", c)            # 编号只能由系统分配，模型写的号一律剥掉
+        c = re.sub(r"\bimage\d+", "", c).strip("·、 ")
         keep = [n for n in cast if n in c]
-        r["cast"] = "、".join(keep)          # 只保留名单里的人；清空即空镜
+        parts = [x.strip("· ") for x in re.split(r"[、，,]+", c) if x.strip("· ")]
+        r["cast"] = "、".join(x for x in parts if any(n in x for n in keep))
         ln = texts(r.get("line")).strip().strip("「」“”")
         r["line"] = ln if ln and ln in text else ""
         st = texts(r.get("start")).strip()
@@ -857,10 +860,16 @@ def do_shots(jid, eid):
     idx_txt = ""
     try:
         regs = director.registry(int(ep["novel_id"] or 0))
-        idx_txt = "；".join("%s(image%d)" % (r["label"], int(r["idx"]))
-                            for r in regs if r["kind"] == "character")
+        byc = {}
+        for r in regs:
+            if r["kind"] != "character" or not r["path"]:
+                continue
+            base = r["label"].split("·")[0]
+            cost = r["label"].partition("·")[2]
+            byc.setdefault(base, []).append(cost or "基础装")
+        idx_txt = "；".join("%s（%s）" % (b, "、".join(v)) for b, v in byc.items())
     except Exception as ex:
-        log("取资产编号清单失败：%s" % str(ex)[:80])
+        log("取资产库服装清单失败：%s" % str(ex)[:80])
     if llm_cfg():
         try:
             plan = llm_plan_shots(ep["text"], ep["no"], cast, props[0] if props else "", index_txt=idx_txt)

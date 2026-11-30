@@ -796,6 +796,10 @@ def preflight(pid, media=True):
             if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
                 seg.append(mm.group(1))
         seg = "，".join(seg)
+        for nm, cost in re.findall(r"([^\s、，,·：:（）()]+)·([^\s、，,；;（）()]+)", pr):
+            key = nm + "·" + cost
+            if not any(x["label"] == key and x["path"] for x in items):
+                add("error", no, "分镜要「%s」，资产库没有这套图，先出这套换装再跑" % key)
         nums = [int(n) for n in re.findall(r"[（(]image(\d+)[）)]", pr)]
         if nums:
             for n in nums:
@@ -806,15 +810,17 @@ def preflight(pid, media=True):
                              for x in slots.values()):
                     add("error", no, "image%d（%s）没挂到图位" % (n, it["label"]))
         else:
+            im = re.search(r"【入画】([^；]*)", pr)
+            inhu = im.group(1) if im and "无人" not in im.group(1) and "空镜" not in im.group(1) else ""
             for it in items:
                 if it["kind"] != "character" or not it["path"]:
                     continue
                 base = it["label"].split("·")[0]
-                if base not in seg:
+                if base not in inhu:
                     continue
                 if not any(x["asset_id"] and int(x["asset_id"]) == int(it["asset_id"] or 0)
                            for x in slots.values()):
-                    add("warn", no, "%s 入画但没标编号/没挂图（建议写 名字(imageN)）" % base)
+                    add("error", no, "%s 在【入画】里但没挂图（资产库对应 %s）" % (base, it["label"]))
         if media:
             v = s.get("video") or ""
             if not v or not os.path.exists(v):
