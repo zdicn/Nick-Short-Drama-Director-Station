@@ -1195,9 +1195,9 @@ def run_gen(aid, mode):
     try:
         import director as _d
         con = db()
-        a = con.execute("SELECT name,kind,novel_id,single,portrait FROM assets WHERE id=?", (aid,)).fetchone()
+        a = con.execute("SELECT name,kind,novel_id,single FROM assets WHERE id=?", (aid,)).fetchone()
         con.close()
-        img = (a["single"] or a["portrait"]) if a else ""
+        img = a["single"] if a else ""
         if img:
             _d.registry_add(int(a["novel_id"]), "asset:%d" % aid, a["name"], img, aid, a["kind"])
     except Exception as e:
@@ -1935,7 +1935,7 @@ def dir_runner(project, shot):
         con.close()
         ev = (prev["video"] if prev else "") or ""
         if ev and os.path.exists(ev):
-            tail = os.path.join(ROOT, "studio", "up", "tail_p%03d_s%02d.mp4" % (int(project["id"]), no))
+            tail = os.path.join(ROOT, "tmp", "tail_p%03d_s%02d.mp4" % (int(project["id"]), no))
             os.makedirs(os.path.dirname(tail), exist_ok=True)
             r = subprocess.run(["ffmpeg", "-y", "-sseof", "-1.05", "-i", ev, "-an",
                                 "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", tail],
@@ -2107,12 +2107,13 @@ class H(BaseHTTPRequestHandler):
                 raw = body.get("data", "")
                 if "," in raw:
                     raw = raw.split(",", 1)[1]
-                nm = re.sub(r"\.\w+$", "", body.get("name", "ref"))[:24]
+                nm = re.sub(r"[^\w\-]|\.\w+$", "", body.get("name", "ref"))[:24] or "ref"
                 ext = (body.get("ext") or "png").lower()
-                fn = "%s_%s.%s" % (nm, time.strftime("%H%M%S"), ext)
+                # 上传素材统一落 UPDIR，统一命名 u_<时间戳>_<名字>.<ext>，不参与资产索引
+                fn = "u_%s_%s.%s" % (time.strftime("%Y%m%d%H%M%S"), nm, ext)
                 dst = os.path.join(UPDIR, fn)
                 open(dst, "wb").write(base64.b64decode(raw))
-                log("上传参考图 %s" % fn)
+                log("上传素材 %s（只作参考，不入索引）" % fn)
                 return self._send(200, {"path": dst})
             if p == "/api/asset":
                 con = db()

@@ -221,7 +221,7 @@ def registry_ensure(nid):
     con.close()
     out = []
     for a in rows:
-        img = a["single"] or a["portrait"]
+        img = a["single"]        # 只登记“出图完成”的资产；只上传了参考图的还没资格占号
         if not img:
             continue
         reg = registry_add(nid, "asset:%d" % a["id"], a["name"], img, a["id"], a["kind"])
