@@ -13,3 +13,4 @@ out/
 # Python
 __pycache__/
 *.pyc
+tmp_*.py
