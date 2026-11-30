@@ -783,9 +783,9 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
         '"lines":"[{speaker,line}] 一镜多人对话用，最多 3 句；单人留空数组",',
         '"start":"第 0 秒入画那个人身上的具体状态",',
         '"body":"30-60字，只写这一镜唯一一个主动作",',
-        '"cast":"本镜入画的人，只写名字；本镜换装才在后面加·服装状态，如 苏清鸢·凤冠霞帔。禁止写 image 编号",',
+        '"cast":[{"name":"入画人物，只能从可用人物里选","costume":"这套衣服的名字，没换装就写基础装"}],',
         '"line":"原文台词逐字，没人说话留空",',
-        '"prop":"本镜主道具，最多 2 个",',
+        '"prop":["本镜主道具，最多 2 个，只能取资产索引里已登记的道具名；没有就空数组"],',
         '"end":"本镜结束时最显眼的状态",',
         '"beat":"动作节拍，写具体过程"}]}',
     ]
@@ -800,8 +800,8 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
            "4) 台词逐字取自原文，不新编；\n"
            "5) 最后一镜停在悬念，动作悬停后切黑；\n"
            "6) 场景限定在同一处连续空间；\n"
-           "7) cast 只写名字；这一镜要换装，就写 名字·服装状态（如 苏清鸢·凤冠霞帔），"
-           "服装状态从下面资产库清单里挑，没有的那套就别写。禁止自己写 image 编号，编号由系统按资产库分配。\n"
+           "7) cast 是对象数组，每人写清 name 和 costume（这套衣服，没换装写 基础装），"
+           "costume 只能取资产索引里该角色已登记的服装名，索引里没有就别编；禁止写 image 编号。\n"
            "可用人物：%s；本集主道具：%s。\n资产索引（编号＝每套图唯一对应，同人换装另占号）：\n%s\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
            % (len(text), int(_est), _s0, _s1, _nmin, _nmax,
               "、".join(PROJ.P.get("stages") or []), "".join(schema),
@@ -813,12 +813,40 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail="", index_txt=""):
     ok = []
     for r in rows:
         c = r.get("cast") or ""
-        c = "、".join(map(str, c)) if isinstance(c, list) else str(c).strip()
-        c = re.sub(r"[（(]image\d+[）)]", "", c)            # 编号只能由系统分配，模型写的号一律剥掉
-        c = re.sub(r"\bimage\d+", "", c).strip("·、 ")
-        keep = [n for n in cast if n in c]
-        parts = [x.strip("· ") for x in re.split(r"[、，,]+", c) if x.strip("· ")]
-        r["cast"] = "、".join(x for x in parts if any(n in x for n in keep))
+        pairs = []
+        if isinstance(c, list):
+            for it in c:
+                if isinstance(it, dict):
+                    nm = str(it.get("name") or "").strip()
+                    cost = str(it.get("costume") or "").strip()
+                else:
+                    nm, _, cost = str(it).strip().partition("·")
+                    cost = cost.strip()
+                if not nm:
+                    continue
+                nm = next((n for n in cast if n == nm or (n in nm and len(nm) <= len(n) + 6)), "")
+                if not nm:
+                    continue
+                pairs.append((nm, "" if cost in ("", "基础装") else cost))
+        else:
+            c = re.sub(r"[（(]image\d+[）)]", "", str(c))
+            for x in re.split(r"[、，,]+", c):
+                x = x.strip("· ")
+                if not x:
+                    continue
+                nm, _, cost = x.partition("·")
+                nm = next((n for n in cast if n == nm.strip()), "")
+                if nm:
+                    pairs.append((nm, cost.strip()))
+        keep = [p[0] for p in pairs]
+        r["cast"] = "、".join(n + ("·" + c2 if c2 else "") for n, c2 in pairs)
+        r["cast_list"] = [{"name": n, "costume": c2} for n, c2 in pairs]
+        pp = r.get("prop")
+        if isinstance(pp, list):
+            pp = [str(x).strip() for x in pp if str(x).strip()]
+        else:
+            pp = [x.strip() for x in re.split(r"[、，,]+", str(pp or "")) if x.strip()]
+        r["prop"] = "、".join(pp[:2])
         ln = texts(r.get("line")).strip().strip("「」“”")
         r["line"] = ln if ln and ln in text else ""
         st = texts(r.get("start")).strip()

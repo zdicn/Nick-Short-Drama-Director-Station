@@ -798,7 +798,7 @@ def preflight(pid, media=True):
             add("warn", no, "缺【画面内容】，模型会自行发挥画面")
         dur = float(s.get("dur") or 0)
         if dur < 3 or dur > 10:
-            add("warn", no, "时长 %.1fs 越出 3–10s 区间" % dur)
+            add("error", no, "时长 %.1fs 超限：单镜必须在 3–10s" % dur)
         if int(s.get("run_enabled") or 0) == 0:
             continue
         slots = {int(x["idx"]): x for x in (s["slots"]["image"] or []) if x.get("path")}
@@ -811,7 +811,7 @@ def preflight(pid, media=True):
             if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
                 seg.append(mm.group(1))
         seg = "，".join(seg)
-        for nm, cost in re.findall(r"([^\s、，,·：:（）()]+)·([^\s、，,；;（）()]+)", pr):
+        for nm, cost in re.findall(r"([^\s、，,·：:（）()【】]+)·([^\s、，,；;（）()【】]+)", pr):
             key = nm + "·" + cost
             if not any(x["label"] == key and x["path"] for x in items):
                 add("error", no, "分镜要「%s」，资产库没有这套图，先出这套换装再跑" % key)
@@ -894,6 +894,27 @@ def preflight(pid, media=True):
     errs = [x for x in iss if x["level"] == "error"]
     return {"ok": not errs, "error": ("%d 个问题阻断合成" % len(errs)) if errs else "",
             "issues": iss, "count": len(iss), "error_count": len(errs)}
+
+
+def need_costumes(pid, nid):
+    """分镜里写到、索引里还没有的服装：全自动补图用。返回 [(名字, 服装, 基准asset_id)]。"""
+    items = registry(nid)
+    have = {it["label"] for it in items if it["path"]}
+    base = {}
+    for it in items:
+        if it["kind"] == "character":
+            base.setdefault(it["label"].split("·")[0], int(it["asset_id"] or 0))
+    need, seen = [], set()
+    con = db()
+    for r in con.execute("SELECT prompt FROM dir_shots WHERE project_id=? AND run_enabled=1", (pid,)):
+        for nm, cost in re.findall(r"([^\s、，,·：:（）()【】]+)·([^\s、，,；;（）()【】]+)", r["prompt"] or ""):
+            key = nm + "·" + cost
+            if key in have or key in seen or nm not in base or not base[nm]:
+                continue
+            seen.add(key)
+            need.append((nm, cost, base[nm]))
+    con.close()
+    return need
 
 
 def asset_index(nid):
@@ -1134,6 +1155,36 @@ def _auto(tid, pid, eid, dry):
 
         r = sync_ep(eid)
         _task_log(tid, "导演台同步：%d 镜（新建 %s）" % (r.get("shots") or 0, r.get("created")))
+
+        # 分镜用到、索引里还没有的换装：自动补图再登记，全自动不留人工环节
+        try:
+            miss = need_costumes(pid, nid)
+            if miss:
+                _task_log(tid, "分镜要 %d 套新服装，自动补图：%s" % (
+                    len(miss), "、".join("%s·%s" % (n, c) for n, c, _ in miss)))
+                for k, (nm, cost, aid) in enumerate(miss):
+                    v = make_variant({"asset_id": aid, "novel_id": nid, "label": cost, "look": cost})
+                    if v.get("error"):
+                        _task_log(tid, "补 %s·%s 失败：%s" % (nm, cost, v["error"]))
+                    else:
+                        _task_log(tid, "补 %s·%s → image%s" % (nm, cost, v.get("idx")))
+                    _task_set(tid, progress=45 + int(9 * (k + 1) / max(1, len(miss))), note="补换装")
+                registry_ensure(nid)
+                con = db()
+                rows = [dict(x) for x in con.execute(
+                    "SELECT id,prompt FROM dir_shots WHERE project_id=? AND prompt LIKE '%·%'", (pid,))]
+                con.close()
+                for x in rows:
+                    con2 = db()
+                    con2.execute("DELETE FROM dir_slots WHERE project_id=? AND shot_id=? AND kind='image'",
+                                 (pid, x["id"]))
+                    con2.commit()
+                    con2.close()
+                    bind_from_prompt(pid, x["id"], x["prompt"] or "")
+                _task_log(tid, "新服装已登记并重挂图位")
+        except Exception as e:
+            _task_log(tid, "补换装环节出错：%s" % str(e)[:120])
+
         _task_set(tid, progress=55, note="逐镜出片")
 
         con = db()
