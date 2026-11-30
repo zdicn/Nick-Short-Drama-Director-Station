@@ -167,6 +167,12 @@ function toast(t, err) {
   el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 2200);
 }
 async function boot() {
+  const epParam = new URLSearchParams(location.search).get('ep');
+  if (epParam) {
+    const r = await api('/api/dir/project/sync_ep', {ep_id: parseInt(epParam)});
+    if (r && r.id) localStorage.setItem('dir:last', r.id);
+    if (r && r.error) toast(r.error, 1);
+  }
   const d = await api('/api/dir/list');
   S.projects = d.projects || []; S.eps = d.eps || [];
   const sel = $('projSel');

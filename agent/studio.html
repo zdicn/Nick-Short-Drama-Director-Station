@@ -599,6 +599,7 @@ function renderChapters(){
           <button class="w" onclick="epVideo(${e.id})">排队</button>
           <button onclick="go('board');openEp(${e.id})">分镜</button>
           <button onclick="shots(${e.id})">剧本</button>
+          <button onclick="window.open('/director?ep='+${e.id},'_blank')">导演台</button>
         </div>
       </div></div>`;
   }).join('')||'<div class="empty">还没有集，先去「小说库」拆书</div>';

@@ -344,7 +344,9 @@ def backfill_inframe(eid):
            "输出 {\"shots\":[{\"no\":1,\"cast\":\"名字，多人用逗号分隔，无人写空\"}]}\n"
            "本片可用人名：%s\n\n%s" % ("、".join(names) or "苏清鸢、周子轩", "\n".join(lines)))
     data = llm_json(sysmsg, usr)
-    got = {int(x["no"]): (x.get("cast") or "").strip() for x in (data.get("shots") or []) if x.get("no")}
+    got = {int(x["no"]): ("、".join(map(str, x.get("cast"))) if isinstance(x.get("cast"), (list, tuple))
+                          else str(x.get("cast") or "")).strip()
+           for x in (data.get("shots") or []) if x.get("no")}
     con = db()
     for s in shots:
         cast = got.get(int(s["no"]), "")
@@ -614,35 +616,43 @@ REACT_N = [
 
 def _slots_from_plan(plan, ep_no, text, cast):
     """LLM 已经给全字段：只做格式组装与兜底，不补模板句。"""
+
+    def g(row, k, d=""):
+        v = row.get(k)
+        if isinstance(v, (list, tuple)):
+            v = "、".join(str(x) for x in v if x is not None)
+        v = str(v if v is not None else "")
+        return v.strip() or d
+
     out = []
     for i, row in enumerate(plan, 1):
-        size = (row.get("size") or "中景").strip()
-        move = (row.get("move") or "固定").strip()
-        ang = (row.get("angle") or "平视").strip()
+        size = g(row, "size", "中景")
+        move = g(row, "move", "固定")
+        ang = g(row, "angle", "平视")
         try:
             dur = float(row.get("dur") or 5)
         except Exception:
             dur = 5.0
-        body = re.sub(r"[；\n]+", "，", (row.get("body") or "").strip())
-        cast0 = (row.get("cast") or "").strip()
-        line = re.sub(r"[；\n]+", " ", (row.get("line") or "").strip())[:40]
-        prop = re.sub(r"[；\n]+", "、", (row.get("prop") or "").strip())
-        start = re.sub(r"[；\n]+", "，", (row.get("start") or "").strip())
-        end = re.sub(r"[；\n]+", "，", (row.get("end") or "").strip())
-        beat = re.sub(r"[；\n]+", "，", (row.get("beat") or "").strip())
-        seg = ["【镜号】%02d-%02d" % (ep_no, i), "【段位】" + (row.get("stage") or ""),
+        body = re.sub(r"[；\n]+", "，", g(row, "body"))
+        cast0 = g(row, "cast")
+        line = re.sub(r"[；\n]+", " ", g(row, "line"))[:40]
+        prop = re.sub(r"[；\n]+", "、", g(row, "prop"))
+        start = re.sub(r"[；\n]+", "，", g(row, "start"))
+        end = re.sub(r"[；\n]+", "，", g(row, "end"))
+        beat = re.sub(r"[；\n]+", "，", g(row, "beat"))
+        seg = ["【镜号】%02d-%02d" % (ep_no, i), "【段位】" + g(row, "stage"),
                "【时长】%.1f" % dur, "【景别】" + size, "【运镜】" + move, "【角度】" + ang]
         if start:
             seg.append("【起始状态】" + start)
         seg.append("【画面内容】" + body)
         seg.append("【入画】" + (cast0 or "空镜，无人"))
         seg.append("【动作节拍】" + (beat or "单镜只做一个主动作"))
-        spk = (row.get("speaker") or "").strip()
+        spk = g(row, "speaker")
         if line and spk:
             seg.append("【说话人】" + spk)
         if line:
             seg.append("【台词】角色正在说：“%s”" % line)
-        frame = re.sub(r"[；\n]+", "，", (row.get("frame") or "").strip())
+        frame = re.sub(r"[；\n]+", "，", g(row, "frame"))
         if frame:
             seg.append("【构图】" + frame)
         if prop:
@@ -789,6 +799,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
               "、".join(PROJ.P.get("stages") or []), "".join(schema),
               "、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000]))
     data = llm_json(sysmsg, usr)
+    texts = lambda v: "".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v or "")
     rows = [r for r in (data.get("shots") or []) if isinstance(r, dict) and r.get("body")]
     ok = []
     for r in rows:
@@ -796,14 +807,14 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
         c = "、".join(map(str, c)) if isinstance(c, list) else str(c).strip()
         keep = [n for n in cast if n in c]
         r["cast"] = "、".join(keep)          # 只保留名单里的人；清空即空镜
-        ln = (r.get("line") or "").strip().strip("「」“”")
+        ln = texts(r.get("line")).strip().strip("「」“”")
         r["line"] = ln if ln and ln in text else ""
-        st = (r.get("start") or "").strip()
+        st = texts(r.get("start")).strip()
         if st and not any(n in st for n in keep):
             st = ""                          # 起始状态的主语不是本镜入画的人 → 丢弃
         r["start"] = st
         # 说话人必须在 cast 内；多句里的每句也校验
-        sp0 = (r.get("speaker") or "").strip()
+        sp0 = texts(r.get("speaker")).strip()
         r["speaker"] = sp0 if sp0 in keep else ""
         if r["line"] and not r["speaker"]:
             r["line"] = ""              # 没人认领的台词不入镜，避免乱绑音色
@@ -811,7 +822,7 @@ def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
         for d in (r.get("lines") or []):
             if not isinstance(d, dict):
                 continue
-            who, txt = (d.get("speaker") or "").strip(), (d.get("line") or "").strip().strip("「」“”")
+            who, txt = texts(d.get("speaker")).strip(), texts(d.get("line")).strip().strip("「」“”")
             if who in keep and txt and txt in text:
                 keep2.append({"speaker": who, "line": txt})
         r["lines"] = keep2 if len(keep2) > 1 else []
@@ -842,7 +853,11 @@ def do_shots(jid, eid):
             log("LLM 分镜失败，回落规则：%s" % str(ex)[:120])
     if len(plan) < 4:
         plan, how = [], "规则"
-    shots = _slots_of(ep["text"], ep["no"], cast, plan)
+    try:
+        shots = _slots_of(ep["text"], ep["no"], cast, plan)
+    except Exception as ex:
+        log("分镜组装失败，整体回落规则：%s" % str(ex)[:120])
+        shots, how = _slots_of(ep["text"], ep["no"], cast, []), "规则"
     con = db()
     con.execute("UPDATE eps SET shots=? WHERE id=?", (json.dumps(shots, ensure_ascii=False), eid))
     con.execute("DELETE FROM shots WHERE ep_id=?", (eid,))
@@ -853,6 +868,12 @@ def do_shots(jid, eid):
     con.commit()
     con.close()
     log("第 %d 集分镜 %d 镜（%s）" % (ep["no"], len(shots), how))
+    try:
+        r = director.sync_ep(eid)
+        log("导演台已同步：项目 %s，%s 镜%s" % (r.get("id"), r.get("shots"),
+                                          "（新建）" if r.get("created") else ""))
+    except Exception as ex:
+        log("导演台同步失败：%s" % str(ex)[:120])
 
 
 SUR = ("赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦许何吕施张孔曹严华金魏陶姜谢邹苏潘葛范彭鲁"

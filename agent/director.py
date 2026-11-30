@@ -335,9 +335,66 @@ def save_shot(pid, body):
         q = ",".join("%s=?" % k for k in fields)
         con.execute("UPDATE dir_shots SET %s,updated=? WHERE id=? AND project_id=?" % q,
                     (*fields.values(), now(), sid, pid))
+    # 回写剧集：导演台改提示词/时长，shots 表跟着变，真出片用的就是改后的
+    pr = con.execute("SELECT ep_id FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    sr = con.execute("SELECT ord FROM dir_shots WHERE id=?", (sid,)).fetchone()
+    if pr and pr["ep_id"] and sr:
+        sets, vals = [], []
+        if "prompt" in fields:
+            sets.append("prompt=?"); vals.append(fields["prompt"])
+        if "dur" in fields:
+            sets.append("dur=?"); vals.append(fields["dur"])
+        if sets:
+            vals += [now(), int(pr["ep_id"]), int(sr["ord"]) + 1]
+            con.execute("UPDATE shots SET %s,updated=? WHERE ep_id=? AND no=?" % ",".join(sets), tuple(vals))
     con.commit()
     con.close()
     return {"ok": True}
+
+
+def sync_ep(eid, name=None):
+    """把剧集的最新分镜同步进导演台项目：有则更新，没有则新建，多出来的删掉。
+    已有片子的镜头保留 video/status/slots，只更新提示词和时长。"""
+    con = db()
+    ep = con.execute("SELECT * FROM eps WHERE id=?", (eid,)).fetchone()
+    if not ep:
+        con.close()
+        return {"error": "no ep"}
+    ep = dict(ep)
+    proj = con.execute("SELECT * FROM dir_projects WHERE ep_id=? ORDER BY id LIMIT 1", (eid,)).fetchone()
+    shots = [dict(r) for r in con.execute("SELECT * FROM shots WHERE ep_id=? ORDER BY no", (eid,))]
+    con.close()
+    if not proj:
+        r = project_from_ep(eid, name)
+        r["created"] = True
+        return r
+    pid = int(proj["id"])
+    con = db()
+    have = {int(r["ord"]): dict(r) for r in con.execute("SELECT * FROM dir_shots WHERE project_id=?", (pid,))}
+    con.close()
+    nold = len(have)
+    for i, s in enumerate(shots):
+        if i in have:
+            save_shot(pid, {"id": have[i]["id"], "prompt": s.get("prompt") or "",
+                            "dur": float(s.get("dur") or 5)})
+        else:
+            sid = add_shot(pid, nold)
+            con = db()
+            con.execute("UPDATE dir_shots SET ord=?,title=?,prompt=?,dur=?,continuity=?,updated=? WHERE id=?",
+                        (i, "镜 %02d" % s["no"], s.get("prompt") or "", float(s.get("dur") or 5),
+                         1 if i else 0, now(), sid))
+            con.commit()
+            con.close()
+            nold += 1
+    for ordv, row in have.items():
+        if ordv >= len(shots):
+            del_shot(pid, row["id"])
+    # 重新压平 ord
+    con = db()
+    _reord(con, pid)
+    con.commit()
+    con.close()
+    return {"id": pid, "shots": len(shots), "created": False}
 
 
 def move_shot(pid, sid, delta):
@@ -621,6 +678,8 @@ def api_post(path, body):
         return {"ok": True}
     if path == "/api/dir/project/from_ep":
         return project_from_ep(int(body["ep_id"]), body.get("name"))
+    if path == "/api/dir/project/sync_ep":
+        return sync_ep(int(body["ep_id"]), body.get("name"))
     if path == "/api/dir/shot":
         pid = int(body["project_id"])
         op = body.get("op") or "add"
