@@ -732,6 +732,128 @@ def _dry_clip(path, w, h, sec, label):
     return path
 
 
+def _probe(path):
+    try:
+        r = subprocess.run(["ffprobe", "-v", "quiet", "-print_format", "json",
+                            "-show_format", "-show_streams", path],
+                           capture_output=True, text=True, timeout=20)
+        d = json.loads(r.stdout or "{}")
+        v = next((x for x in d.get("streams") or [] if x.get("codec_type") == "video"), {})
+        a = next((x for x in d.get("streams") or [] if x.get("codec_type") == "audio"), {})
+        return {"dur": float((d.get("format") or {}).get("duration") or 0),
+                "w": int(v.get("width") or 0), "h": int(v.get("height") or 0),
+                "audio": bool(a), "fps": (v.get("r_frame_rate") or "")}
+    except Exception:
+        return {}
+
+
+def preflight(pid, media=True):
+    """合成前体检：分镜 → 素材 → 成片；返回 issues（error 阻断，warn 提示）。"""
+    b = bundle(pid)
+    if not b:
+        return {"ok": False, "error": "no project", "issues": []}
+    p, shots = b["project"], b["shots"]
+    m = p["meta"]
+    w, h = size_of(m)
+    nid = int(p.get("novel_id") or 0)
+    items = registry(nid)
+    iss = []
+
+    def add(level, shot, msg):
+        iss.append({"level": level, "shot": shot, "msg": msg})
+
+    if not shots:
+        add("error", 0, "分镜为空，先同步分镜")
+    else:
+        ords = [int(s.get("ord") or 0) for s in shots]
+        if sorted(ords) != list(range(len(shots))):
+            add("error", 0, "镜号不连续或重复：%s" % ords)
+    for i, s in enumerate(shots):
+        no = i + 1
+        pr = s.get("prompt") or ""
+        if not pr.strip():
+            add("error", no, "提示词为空")
+        if not re.search(r"【画面内容】", pr):
+            add("warn", no, "缺【画面内容】，模型会自行发挥画面")
+        dur = float(s.get("dur") or 0)
+        if dur < 3 or dur > 10:
+            add("warn", no, "时长 %.1fs 越出 3–10s 区间" % dur)
+        if int(s.get("run_enabled") or 0) == 0:
+            continue
+        slots = {int(x["idx"]): x for x in (s["slots"]["image"] or []) if x.get("path")}
+        for idx, it in slots.items():
+            if not os.path.exists(it["path"]):
+                add("error", no, "图%d 文件不存在：%s" % (idx, os.path.basename(it["path"])))
+        seg = []
+        for pat in (r"【入画】([^；]*)", r"【画面内容】([^；]*)"):
+            mm = re.search(pat, pr)
+            if mm and "无人" not in mm.group(1) and "空镜" not in mm.group(1):
+                seg.append(mm.group(1))
+        seg = "，".join(seg)
+        for it in items:
+            if it["kind"] != "character" or not it["path"]:
+                continue
+            base = it["label"].split("·")[0]
+            cost = it["label"].partition("·")[2]
+            if base not in seg or (cost and cost not in seg):
+                continue
+            if not any(x["asset_id"] and int(x["asset_id"]) == int(it["asset_id"] or 0)
+                       for x in slots.values()):
+                add("error", no, "%s 入画但没挂图（应为 %s）" % (base, it["label"]))
+        if media:
+            v = s.get("video") or ""
+            if not v or not os.path.exists(v):
+                add("error", no, "还没有成片分段")
+            else:
+                meta = _probe(v)
+                if meta:
+                    if abs(float(meta["dur"]) - dur) > 0.6:
+                        add("warn", no, "分段 %.2fs 与分镜 %.2fs 不符" % (meta["dur"], dur))
+                    if (meta["w"], meta["h"]) != (w, h):
+                        add("warn", no, "分段 %dx%d 与项目 %dx%d 不同（合成会补边）"
+                            % (meta["w"], meta["h"], w, h))
+                    if not meta["audio"]:
+                        add("warn", no, "分段没有音轨")
+
+    # 同一人物跨镜一致性
+    use = {}
+    for i, s in enumerate(shots):
+        if int(s.get("run_enabled") or 0) == 0:
+            continue
+        for it in (s["slots"]["image"] or []):
+            if not it.get("path") or not it.get("asset_id"):
+                continue
+            use.setdefault(int(it["asset_id"]), []).append(i + 1)
+    for it in items:
+        if it["kind"] != "character" or not it["path"]:
+            continue
+        if int(it["asset_id"] or 0) not in use:
+            continue
+    # 反向：同一 asset 的多套图是否被混用
+    by_base = {}
+    for it in items:
+        if it["kind"] == "character" and it["path"] and it["idx"] in [x["idx"] for x in items]:
+            by_base.setdefault(it["label"].split("·")[0], []).append(it)
+    for base, lst in by_base.items():
+        if len(lst) < 2:
+            continue
+        paths = [x["path"] for x in lst]
+        hit = {}
+        for i, s in enumerate(shots):
+            for it in (s["slots"]["image"] or []):
+                if it.get("path") in paths:
+                    hit.setdefault(it["path"], []).append(i + 1)
+        if len(hit) > 1:
+            label = {x["path"]: x["label"] for x in lst}
+            detail = "；".join("%s 用于镜 %s" % (label[k], ",".join(str(v) for v in vs))
+                              for k, vs in hit.items())
+            add("warn", 0, "%s 多套图并用：%s（确认换装镜已写明服装）" % (base, detail))
+
+    errs = [x for x in iss if x["level"] == "error"]
+    return {"ok": not errs, "error": ("%d 个问题阻断合成" % len(errs)) if errs else "",
+            "issues": iss, "count": len(iss), "error_count": len(errs)}
+
+
 def merge(pid, segs=None, w=None, h=None):
     con = db()
     shots = [dict(r) for r in con.execute("SELECT * FROM dir_shots WHERE project_id=? ORDER BY ord", (pid,))]
@@ -739,6 +861,9 @@ def merge(pid, segs=None, w=None, h=None):
     con.close()
     if not p:
         return {"error": "no project"}
+    pf = preflight(pid, media=True)
+    if not pf["ok"]:
+        return {"error": "合成前检查没过：" + pf["error"], "issues": pf["issues"]}
     m = meta_of(p)
     w, h = (w, h) if (w and h) else size_of(m)
     files = segs or [s["video"] for s in shots if s["video"] and os.path.exists(s["video"])]
@@ -1065,6 +1190,8 @@ def api_get(path, qs):
         return merge(pid)
     if path == "/api/dir/registry":
         return {"items": registry(int(q.get("novel") or 0))}
+    if path == "/api/dir/preflight":
+        return preflight(int(q.get("id") or 0), media=str(q.get("media") or "1") != "0")
     return None
 
 

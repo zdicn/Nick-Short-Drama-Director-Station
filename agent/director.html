@@ -384,6 +384,14 @@ async function cancelTask() {
   toast('已请求取消');
 }
 async function mergeNow() {
+  const pf = await api('/api/dir/preflight?id=' + S.cur.project.id);
+  if (pf && pf.issues && pf.issues.length) {
+    const bad = pf.issues.filter(x => x.level === 'error');
+    const txt = pf.issues.slice(0, 12).map(x => (x.shot ? '镜' + String(x.shot).padStart(2, '0') + ' ' : '')
+      + x.msg).join('\n');
+    $('log').textContent = '【合成前检查】\n' + txt + (pf.issues.length > 12 ? '\n…共 ' + pf.issues.length + ' 条' : '');
+    if (bad.length) return toast('检查没过：' + bad.length + ' 处硬问题，详见日志', 1);
+  }
   const r = await api('/api/dir/merge', {project_id: S.cur.project.id});
   if (r.error) return toast(r.error, 1);
   toast('已合成 ' + r.n + ' 段');
