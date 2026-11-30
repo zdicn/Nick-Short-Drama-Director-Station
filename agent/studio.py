@@ -439,7 +439,7 @@ def check_ep(eid):
         it.append({"k": k, "ok": bool(ok), "hint": hint})
 
     add("拆书", bool(ep["text"]), "本集有正文")
-    add("分镜", shots and len(shots) >= 10, "至少 10 镜，实际 %d" % len(shots))
+    add("分镜", shots and len(shots) >= 4, "至少 4 镜，实际 %d" % len(shots))
     miss = [s["no"] for s in shots if not all(t in (s["prompt"] or "") for t in REQ_TAGS)]
     add("分镜字段齐", shots and not miss, "缺字段的镜：%s" % ("、".join(map(str, miss)) if miss else "无"))
     total = sum(float(s["dur"] or 0) for s in shots)
@@ -612,7 +612,7 @@ REACT_N = [
 def _slots_from_plan(plan, ep_no, text, cast):
     """LLM 已经给全字段：只做格式组装与兜底，不补模板句。"""
     out = []
-    for i, row in enumerate(plan[:12], 1):
+    for i, row in enumerate(plan, 1):
         size = (row.get("size") or "中景").strip()
         move = (row.get("move") or "固定").strip()
         ang = (row.get("angle") or "平视").strip()
@@ -646,7 +646,7 @@ def _slots_from_plan(plan, ep_no, text, cast):
             seg.append("【道具】" + prop)
         if end:
             seg.append("【结束锁定】" + end)
-        seg.append("【转场】" + (row.get("trans") or ("黑场" if i == len(plan[:12]) else "切")))
+        seg.append("【转场】" + (row.get("trans") or ("黑场" if i == len(plan) else "切")))
         pr = "；".join(seg)
         out.append({"no": i, "dur": int(round(dur)), "speaker": spk or None, "line": line,
                     "lines": json.dumps(row.get("lines") or [], ensure_ascii=False) if (row.get("lines") or []) else "",
@@ -659,7 +659,7 @@ def _slots_from_plan(plan, ep_no, text, cast):
 def _slots_of(text, ep_no=1, cast=None, plan=None):
     """有 LLM 计划 → 按 LLM 的 12 镜组稿；没有才走规则兜底（离线也能出稿）。"""
     plan = [p for p in (plan or []) if isinstance(p, dict) and p.get("body")]
-    if len(plan) >= 10:
+    if len(plan) >= 4:
         return _slots_from_plan(plan, ep_no, text, cast or [])
     raw = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
     merged = []
@@ -744,41 +744,53 @@ def _slots_of(text, ep_no=1, cast=None, plan=None):
 
 
 def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
-    """LLM 出整张分镜：14 个字段全给它填，代码只做校验，不再拿模板补句子。
-    （以前只让 LLM 给 6 个字段、其余用 LOCK_TPL 拼，导致"互相对视""机位退至堂中"这类残句串镜、起始状态写错人）"""
+    """LLM 出整张分镜：字段全由 LLM 填，镜数按本集内容量推，代码只做校验。"""
+    _s0, _s1 = (PROJ.P.get("shot_sec") or [3.0, 5.0])[:2]
+    _est = max(10.0, len(text) / 12.0)
+    _nmin, _nmax = max(3, int(_est / _s1)), max(4, int(_est / _s0) + 1)
+    _sent = len(re.findall(r'。|！|？|；', text))
+    _nmax = min(_nmax, max(4, _sent + 2))
     sysmsg = ("你是竖屏短剧分镜师，只输出 JSON。你写的每一句都会直接变成画面指令，所以："
-              "不写'气氛紧张''互相对视'这类看不出画面的空话；不写 Commentary、不写解释；"
-              "台词逐字取自原文，一个字都不许改。")
-    usr = (
-        "把下面这一集拆成恰好 %d 镜，段位按情绪曲线排：%s。\n"
-        "输出 {\"shots\":[{\"no\":1,\"stage\":\"钩子|建立|激化|反转|卡点\",\"dur\":3.5-5 的数字,"
-        "\"size\":\"大特写|特写|近景|中景|过肩|全景\",\"move\":\"缓推|固定|手持轻微晃动|横移|拉|摇\","
-        "\"angle\":\"平视|俯拍|略仰|正打|反打|过肩|视线对齐\","
-        "\"frame\":\"这一镜的英文构图句（one line，例如 'close-up, her hand and the paper fill the lower half, face soft in background'），不写身份与衣色\","
-        "\"speaker\":\"本镜说话人，必须是 cast 里的名字；line 非空必填，没人说话留空\","
-        "\"lines\":\"[{\"speaker\":\"名字\",\"line\":\"原文台词\"}]，一镜两人对话时用，最多 3 句；单人只写 line 就留空数组\","
-        "\"start\":\"本镜第 0 秒，入画那个人身上的具体状态（姿势/手在哪/视线朝哪），一句话\","
-        "\"body\":\"30-60字，只写这一镜里发生的唯一一个主动作和看得见的东西\","
-        "\"cast\":\"本镜真正入画的人，只能从【可用人物】里挑，最多 2 个；人物不在画里就留空字符串\","
-        "\"line\":\"原文台词，逐字；本镜没人说话就留空\","
-        "\"prop\":\"本镜出现的主道具，最多 2 个，没有就留空\","
-        "\"end\":\"本镜结束时最显眼的状态，一句话，给下一镜参考\","
-        "\"beat\":\"这一镜的动作节拍，写成具体过程，例如'手抬到一半停住'，禁止写'建立预备核心保持'\"}]}。\n"
-        "硬规则：\n"
-        "1) 12 镜的景别/机位不得重复，至少 4 镜是手/纸/眼/空镜的大特写或特写；\n"
-        "2) 每镜只安排一个主动作，不许一镜两拍；\n"
-        "3) start 的主语必须是本镜 cast 里的人（空镜则写陈设状态），不许照抄上一镜的 end，也不许把上一镜的人物状态搬过来；\n"
-        "4) 台词逐字取自原文，不新编；\n"
-        "5) 第 12 镜停在悬念，动作悬停后切黑；\n"
-        "6) 场景限定在同一处连续空间（堂内/廊下/门口），不要跳场。\n"
-        "可用人物：%s；本集主道具：%s。\n\n上一集结尾（若有，只用于衔接情绪，不要照抄句子）：%s\n\n本集剧情：\n%s"
-        % (int(PROJ.P.get("shots_per_ep") or 12), "→".join(PROJ.P.get("stages") or []), "、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000])
-    )
+              "不写'气氛紧张''互相对视'这类看不出画面的空话；不写解释；台词逐字取自原文。")
+    schema = [
+        '{"shots":[{"no":1,',
+        '"stage":"段位，取下方可用段位之一",',
+        '"dur":"按本镜台词字数或动作拍数算，3.0-5.0，别一律写 5",',
+        '"size":"大特写|特写|近景|中景|过肩|全景",',
+        '"move":"缓推|固定|手持轻微晃动|横移|拉|摇",',
+        '"angle":"平视|俯拍|略仰|正打|反打|过肩|视线对齐",',
+        '"frame":"本镜英文构图句一行，例如 close-up, her hand and the paper fill the lower half",',
+        '"speaker":"本镜说话人，必须是 cast 里的名字；line 非空必填",',
+        '"lines":"[{speaker,line}] 一镜多人对话用，最多 3 句；单人留空数组",',
+        '"start":"第 0 秒入画那个人身上的具体状态",',
+        '"body":"30-60字，只写这一镜唯一一个主动作",',
+        '"cast":"本镜入画的人，只能从可用人物里挑",',
+        '"line":"原文台词逐字，没人说话留空",',
+        '"prop":"本镜主道具，最多 2 个",',
+        '"end":"本镜结束时最显眼的状态",',
+        '"beat":"动作节拍，写具体过程"}]}',
+    ]
+    usr = ("把下面这一集拆成若干镜。本集正文 %d 字，按中文叙事 12 字/秒估约 %d 秒；"
+           "单镜 %s-%s 秒，所以镜数量级在 %d-%d 之间，按台词密度和动作拍数自己定，"
+           "不许为凑数加空镜、加没人没动作的过场。可用段位：%s。\n"
+           "输出 JSON 结构：%s\n"
+           "硬规则：\n"
+           "1) 相邻两镜不得同景别同机位，至少三成是大特写或特写；\n"
+           "2) 每镜只做一个主动作，不许一镜两拍；\n"
+           "3) start 的主语必须是本镜 cast 里的人；\n"
+           "4) 台词逐字取自原文，不新编；\n"
+           "5) 最后一镜停在悬念，动作悬停后切黑；\n"
+           "6) 场景限定在同一处连续空间。\n"
+           "可用人物：%s；本集主道具：%s。\n上一集结尾（仅用于衔接）：%s\n本集剧情：\n%s"
+           % (len(text), int(_est), _s0, _s1, _nmin, _nmax,
+              "、".join(PROJ.P.get("stages") or []), "".join(schema),
+              "、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000]))
     data = llm_json(sysmsg, usr)
     rows = [r for r in (data.get("shots") or []) if isinstance(r, dict) and r.get("body")]
     ok = []
-    for r in rows[:12]:
-        c = (r.get("cast") or "").strip()
+    for r in rows:
+        c = r.get("cast") or ""
+        c = "、".join(map(str, c)) if isinstance(c, list) else str(c).strip()
         keep = [n for n in cast if n in c]
         r["cast"] = "、".join(keep)          # 只保留名单里的人；清空即空镜
         ln = (r.get("line") or "").strip().strip("「」“”")
@@ -825,7 +837,7 @@ def do_shots(jid, eid):
             how = "LLM"
         except Exception as ex:
             log("LLM 分镜失败，回落规则：%s" % str(ex)[:120])
-    if len(plan) < 10:
+    if len(plan) < 4:
         plan, how = [], "规则"
     shots = _slots_of(ep["text"], ep["no"], cast, plan)
     con = db()
