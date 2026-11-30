@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import urllib.request
 
 ROOT = "/root/nike"
 DBP = os.path.join(ROOT, "studio.db")
@@ -607,6 +608,139 @@ def merge(pid, segs=None, w=None, h=None):
     return {"path": out, "n": len(files)}
 
 
+BASE = "http://127.0.0.1:8095"
+
+
+def _hget(url):
+    return json.loads(urllib.request.urlopen(url, timeout=15).read().decode("utf-8"))
+
+
+def _hpost(url, obj):
+    req = urllib.request.Request(url, data=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+
+
+def _ep_shot_count(eid):
+    con = db()
+    c = con.execute("SELECT COUNT(*) c FROM shots WHERE ep_id=?", (eid,)).fetchone()["c"]
+    con.close()
+    return int(c)
+
+
+def start_auto(body):
+    """一键：没分镜就先跑分镜 → 同步导演台 → 逐镜出片 → 合并。断就直接报错，不静默。"""
+    pid = int(body["project_id"])
+    dry = 1 if body.get("dry", 1) else 0
+    con = db()
+    p = con.execute("SELECT * FROM dir_projects WHERE id=?", (pid,)).fetchone()
+    con.close()
+    if not p:
+        return {"error": "no project"}
+    eid = int(p["ep_id"] or 0)
+    if not eid:
+        return {"error": "这个项目没挂剧集，先从剧集导入"}
+    con = db()
+    cur = con.execute("INSERT INTO dir_tasks(project_id,mode,selection,dry,status,note,created,updated) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (pid, "auto", "[]", dry, "queued", "自动：分镜→同步→出片→合并", now(), now()))
+    tid = cur.lastrowid
+    con.commit()
+    con.close()
+    threading.Thread(target=_auto, args=(tid, pid, eid, dry), daemon=True).start()
+    log("导演台自动任务 #%d：项目 %d 集 %d" % (tid, pid, eid))
+    return {"task": tid, "ep_id": eid, "dry": dry}
+
+
+def _wait_job(jid, tid, tag, timeout=1200):
+    t0 = time.time()
+    while True:
+        st = _hget(BASE + "/api/state")
+        row = next((x for x in (st.get("jobs") or []) if int(x["id"]) == jid), None)
+        if row and row["status"] in ("done", "error"):
+            _task_log(tid, "%s 任务 #%d %s %s" % (tag, jid, row["status"], row.get("note") or ""))
+            if row["status"] == "error":
+                raise RuntimeError("%s失败：%s" % (tag, row.get("note") or ""))
+            return True
+        if time.time() - t0 > timeout:
+            raise RuntimeError("%s超时" % tag)
+        time.sleep(6)
+
+
+def _assets_of(nid):
+    con = db()
+    rows = [dict(r) for r in con.execute(
+        "SELECT id,kind,name,single,portrait FROM assets WHERE novel_id=? ORDER BY id", (nid,))]
+    con.close()
+    return rows
+
+
+def _auto(tid, pid, eid, dry):
+    _task_set(tid, status="running", note="准备", progress=2)
+    try:
+        con = db()
+        row = con.execute("SELECT novel_id FROM dir_projects WHERE id=?", (pid,)).fetchone()
+        nid = int((row["novel_id"] if row else 0) or 0)
+        con.close()
+
+        # 1) 提取人物 / 场景
+        as_ = _assets_of(nid) if nid else []
+        if not as_:
+            _task_log(tid, "没有资产，先提取人物与场景（LLM）")
+            j = _hpost(BASE + "/api/extract", {"ep_id": eid})
+            _wait_job(int(j.get("job") or 0), tid, "提取", 900)
+            _task_set(tid, progress=20)
+            as_ = _assets_of(nid)
+        _task_log(tid, "资产 %d 条（人物 %d）" % (len(as_), sum(1 for a in as_ if a["kind"] == "character")))
+
+        # 2) 做人设图（只补没有定妆单图的）
+        todo = [a for a in as_ if not a["single"]]
+        if todo:
+            _task_log(tid, "补人设图 %d 张（每张约 30–60 秒）" % len(todo))
+            for k, a in enumerate(todo):
+                try:
+                    j = _hpost(BASE + "/api/gen", {"asset_id": a["id"], "mode": "single"})
+                    _wait_job(int(j.get("job") or 0), tid, "人设 %s" % a["name"], 600)
+                except Exception as e:
+                    _task_log(tid, "人设 %s 出图失败，跳过：%s" % (a["name"], str(e)[:120]))
+                _task_set(tid, progress=20 + int(15 * (k + 1) / max(1, len(todo))))
+
+        # 3) 锁定 + 关联
+        for a in _assets_of(nid):
+            if a["single"]:
+                _hpost(BASE + "/api/asset/lock", {"id": a["id"], "locked": True})
+        _task_log(tid, "资产已锁定")
+        _task_set(tid, progress=38)
+
+        # 4) 写分镜剧本（LLM，仅在为空时）
+        n = _ep_shot_count(eid)
+        _task_log(tid, "集 %d 现有分镜 %d 镜" % (eid, n))
+        if n == 0:
+            _task_log(tid, "分镜为空，提交分镜任务（LLM，约 4–6 分钟）")
+            j = _hpost(BASE + "/api/shots", {"ep_id": eid})
+            _wait_job(int(j.get("job") or 0), tid, "分镜", 1200)
+            n = _ep_shot_count(eid)
+            _task_log(tid, "分镜完成 %d 镜" % n)
+
+        # 5) 同步导演台 + 自动绑人
+        r = sync_ep(eid)
+        _task_log(tid, "导演台同步：%d 镜（新建 %s）" % (r.get("shots") or 0, r.get("created")))
+        _task_set(tid, progress=55, note="逐镜出片")
+
+        # 6) 逐镜出片 + 合并
+        con = db()
+        ids = [x["id"] for x in con.execute(
+            "SELECT id FROM dir_shots WHERE project_id=? AND run_enabled=1 ORDER BY ord", (pid,))]
+        con.close()
+        if not ids:
+            raise RuntimeError("没有参与运行的镜头")
+        _task_set(tid, progress=55, note="逐镜出片 %d 镜" % len(ids))
+        _run(tid, pid, ids, dry)
+    except Exception as e:
+        _task_set(tid, status="error", note=str(e)[:300], progress=100)
+        _task_log(tid, "自动流程中断：" + str(e)[:300])
+
+
 def start_run(body):
     pid = int(body["project_id"])
     mode = body.get("mode") or "all"
@@ -750,6 +884,8 @@ def api_post(path, body):
         return set_slot(int(body["project_id"]), body)
     if path == "/api/dir/run":
         return start_run(body)
+    if path == "/api/dir/auto":
+        return start_auto(body)
     if path == "/api/dir/cancel":
         tid = int(body["task_id"])
         con = db()
