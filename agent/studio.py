@@ -11,21 +11,26 @@ import base64, json, os, re, shutil, sqlite3, threading, time, urllib.request, u
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
 
-ROOT = "/root/nike"
+from settings import CFG as _CFG
+import prompts as P
+
+ROOT = _CFG["paths"]["root"]
 DB = ROOT + "/studio.db"
 IMGDIR = ROOT + "/studio/img"
-INDIR = "/root/ComfyUI/input/nike"
+INDIR = _CFG["paths"]["comfy_input"]
 UPDIR = ROOT + "/studio/up"
 OUTDIR = ROOT + "/out"
 PROVIDERS = ROOT + "/providers.json"
-COMFY = "http://127.0.0.1:8188"
-LIB = "http://127.0.0.1:8091"
-AGENT = "http://127.0.0.1:8090"
-PORT = 8095
+COMFY = _CFG["services"]["comfy"]
+LIB = _CFG["services"]["lib"]
+AGENT = _CFG["services"]["agent"]
+PORT = int(_CFG["services"]["port"])
 
-UNET = "qwen_image_2.1_int8_convrot.safetensors"
-TE = "qwen3vl_8b_int8_convrot.safetensors"
-VAE = "qwen_image_2.1_vae_bf16.safetensors"
+UNET = _CFG["image"]["unet"]
+TE = _CFG["image"]["text_encoder"]
+VAE = _CFG["image"]["vae"]
+PW, PH = int(_CFG["image"].get("portrait_w") or 1064), int(_CFG["image"].get("portrait_h") or 1892)
+SQ = int(_CFG["image"].get("square") or 1024)
 
 os.makedirs(IMGDIR, exist_ok=True)
 os.makedirs(INDIR, exist_ok=True)
@@ -209,18 +214,21 @@ def to_input(path):
 def gen_graph(prompt, w, h, seed, ref=None):
     refs = [r for r in (ref or []) if r and os.path.exists(r)] if isinstance(ref, (list, tuple)) else (
         [ref] if ref and os.path.exists(ref) else [])
+    im = _CFG["image"]
     g = {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": UNET, "weight_dtype": "default"}},
-        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": TE, "type": "qwen_image", "device": "default"}},
-        "3": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": im["unet"], "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": im["text_encoder"], "type": "qwen_image", "device": "default"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": im["vae"]}},
         "4": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
         "5": {"class_type": "TextEncodeQwenImage21", "inputs": {
             "clip": ["2", 0], "prompt": prompt,
-            "negative_prompt": "低分辨率，低画质，肢体畸形，手指畸形，蜡像感，人脸无细节，构图混乱",
-            "resolution": 1024}},
+            "negative_prompt": im.get("negative_prompt") or "低分辨率，低画质，肢体畸形，手指畸形，蜡像感，人脸无细节，构图混乱",
+            "resolution": int(im.get("resolution") or 1024)}},
         "6": {"class_type": "KSampler", "inputs": {
             "model": ["1", 0], "positive": ["5", 0], "negative": ["5", 1], "latent_image": ["4", 0],
-            "seed": seed, "steps": 25, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+            "seed": seed, "steps": int(im.get("steps") or 25), "cfg": float(im.get("cfg") or 1.0),
+            "sampler_name": im.get("sampler") or "euler", "scheduler": im.get("scheduler") or "simple",
+            "denoise": 1.0}},
         "7": {"class_type": "VAEDecode", "inputs": {"samples": ["6", 0], "vae": ["3", 0]}},
         "8": {"class_type": "SaveImage", "inputs": {"images": ["7", 0], "filename_prefix": "nike/studio"}},
     }
@@ -233,7 +241,7 @@ def gen_graph(prompt, w, h, seed, ref=None):
     return g
 
 
-BG = "浅暖灰无缝棚背景，均匀平光，无投影，无文字无标签，全身高清写实摄影，"
+BG = P.BG_SHEET
 
 
 def expr_prompt(name, look, expr):
@@ -594,8 +602,50 @@ REACT_N = [
 ]
 
 
+def _slots_from_plan(plan, ep_no, text, cast):
+    """LLM 已经给全字段：只做格式组装与兜底，不补模板句。"""
+    out = []
+    for i, row in enumerate(plan[:12], 1):
+        size = (row.get("size") or "中景").strip()
+        move = (row.get("move") or "固定").strip()
+        ang = (row.get("angle") or "平视").strip()
+        try:
+            dur = float(row.get("dur") or 5)
+        except Exception:
+            dur = 5.0
+        body = re.sub(r"[；\n]+", "，", (row.get("body") or "").strip())
+        cast0 = (row.get("cast") or "").strip()
+        line = re.sub(r"[；\n]+", " ", (row.get("line") or "").strip())[:40]
+        prop = re.sub(r"[；\n]+", "、", (row.get("prop") or "").strip())
+        start = re.sub(r"[；\n]+", "，", (row.get("start") or "").strip())
+        end = re.sub(r"[；\n]+", "，", (row.get("end") or "").strip())
+        beat = re.sub(r"[；\n]+", "，", (row.get("beat") or "").strip())
+        seg = ["【镜号】%02d-%02d" % (ep_no, i), "【段位】" + (row.get("stage") or ""),
+               "【时长】%.1f" % dur, "【景别】" + size, "【运镜】" + move, "【角度】" + ang]
+        if start:
+            seg.append("【起始状态】" + start)
+        seg.append("【画面内容】" + body)
+        seg.append("【入画】" + (cast0 or "空镜，无人"))
+        seg.append("【动作节拍】" + (beat or "单镜只做一个主动作"))
+        if line:
+            seg.append("【台词】角色正在说：“%s”" % line)
+        if prop:
+            seg.append("【道具】" + prop)
+        if end:
+            seg.append("【结束锁定】" + end)
+        seg.append("【转场】" + (row.get("trans") or ("黑场" if i == len(plan[:12]) else "切")))
+        pr = "；".join(seg)
+        out.append({"no": i, "dur": int(round(dur)), "speaker": None, "line": line, "prompt": pr,
+                    "h3": _h3_of(i, row.get("stage") or "", size, move, ang, body, line, prop,
+                                 start, end, dur, cast)})
+    return out
+
+
 def _slots_of(text, ep_no=1, cast=None, plan=None):
-    """把一集文本按 12 镜套模板：钩子→建立→激化→反转→卡点；plan 为 LLM 给的内容计划"""
+    """有 LLM 计划 → 按 LLM 的 12 镜组稿；没有才走规则兜底（离线也能出稿）。"""
+    plan = [p for p in (plan or []) if isinstance(p, dict) and p.get("body")]
+    if len(plan) >= 10:
+        return _slots_from_plan(plan, ep_no, text, cast or [])
     raw = [s.strip() for s in re.split(r"(?<=[。！？])", text) if s.strip()]
     merged = []
     for s in raw:
@@ -678,24 +728,48 @@ def _slots_of(text, ep_no=1, cast=None, plan=None):
     return out
 
 
-def llm_plan_shots(text, ep_no, cast, prop):
-    """LLM 只负责内容：每镜给景别/机位/画面内容/台词/道具/结束状态；格式由代码锁死"""
-    sysmsg = ("你是竖屏短剧分镜师。只输出 JSON。禁止改写台词，禁止每镜都用同一机位，"
-              "禁止写'两人对视''气氛紧张'这类看不出画面的空话。")
+def llm_plan_shots(text, ep_no, cast, prop, prev_tail=""):
+    """LLM 出整张分镜：14 个字段全给它填，代码只做校验，不再拿模板补句子。
+    （以前只让 LLM 给 6 个字段、其余用 LOCK_TPL 拼，导致"互相对视""机位退至堂中"这类残句串镜、起始状态写错人）"""
+    sysmsg = ("你是竖屏短剧分镜师，只输出 JSON。你写的每一句都会直接变成画面指令，所以："
+              "不写'气氛紧张''互相对视'这类看不出画面的空话；不写 Commentary、不写解释；"
+              "台词逐字取自原文，一个字都不许改。")
     usr = (
         "把下面这一集拆成恰好 12 镜，覆盖：钩子(1)→建立(2-5)→激化(6-8)→反转(9-10)→卡点(11-12)。\n"
-        "输出 {\"shots\":[{\"no\":1,\"size\":\"大特写|特写|近景|中景|过肩|全景\",\"move\":\"缓推|固定|手持轻微晃动|横移|拉\","
-        "\"angle\":\"平视|俯拍|略仰|正打|反打|过肩|视线对齐\",\"body\":\"30-60字，只写谁做什么、看得见的东西\","
-        "\"cast\":\"本镜真正看得见的人，用逗号分隔；只有背影/声音/不在画里就写空\","
-        "\"line\":\"原文台词或空\",\"prop\":\"本镜出现的主道具或空\",\"end\":\"本镜结束时最显眼的状态，一句话\"}]}。\n"
-        "硬规则：1) 12 镜机位/景别必须互不重复，至少 4 镜是手/纸/眼/空镜的大特写或特写；"
-        "2) 每镜必须有且只有一个可见差异点（手部/眼睛/背影/前景遮挡比例/空镜）；"
-        "3) 台词逐字取自原文；4) 第 12 镜停在悬念，动作悬停后切黑。\n"
-        "人物：%s；本集主道具：%s。\n\n本集剧情：\n%s" % ("、".join(cast) or "主角", prop or "无", text[:6000])
+        "输出 {\"shots\":[{\"no\":1,\"stage\":\"钩子|建立|激化|反转|卡点\",\"dur\":3.5-5 的数字,"
+        "\"size\":\"大特写|特写|近景|中景|过肩|全景\",\"move\":\"缓推|固定|手持轻微晃动|横移|拉|摇\","
+        "\"angle\":\"平视|俯拍|略仰|正打|反打|过肩|视线对齐\","
+        "\"start\":\"本镜第 0 秒，入画那个人身上的具体状态（姿势/手在哪/视线朝哪），一句话\","
+        "\"body\":\"30-60字，只写这一镜里发生的唯一一个主动作和看得见的东西\","
+        "\"cast\":\"本镜真正入画的人，只能从【可用人物】里挑，最多 2 个；人物不在画里就留空字符串\","
+        "\"line\":\"原文台词，逐字；本镜没人说话就留空\","
+        "\"prop\":\"本镜出现的主道具，最多 2 个，没有就留空\","
+        "\"end\":\"本镜结束时最显眼的状态，一句话，给下一镜参考\","
+        "\"beat\":\"这一镜的动作节拍，写成具体过程，例如'手抬到一半停住'，禁止写'建立预备核心保持'\"}]}。\n"
+        "硬规则：\n"
+        "1) 12 镜的景别/机位不得重复，至少 4 镜是手/纸/眼/空镜的大特写或特写；\n"
+        "2) 每镜只安排一个主动作，不许一镜两拍；\n"
+        "3) start 的主语必须是本镜 cast 里的人（空镜则写陈设状态），不许照抄上一镜的 end，也不许把上一镜的人物状态搬过来；\n"
+        "4) 台词逐字取自原文，不新编；\n"
+        "5) 第 12 镜停在悬念，动作悬停后切黑；\n"
+        "6) 场景限定在同一处连续空间（堂内/廊下/门口），不要跳场。\n"
+        "可用人物：%s；本集主道具：%s。\n\n上一集结尾（若有，只用于衔接情绪，不要照抄句子）：%s\n\n本集剧情：\n%s"
+        % ("、".join(cast) or "主角", prop or "无", prev_tail[-200:], text[:8000])
     )
     data = llm_json(sysmsg, usr)
-    rows = data.get("shots") or []
-    ok = [r for r in rows if isinstance(r, dict) and r.get("body")]
+    rows = [r for r in (data.get("shots") or []) if isinstance(r, dict) and r.get("body")]
+    ok = []
+    for r in rows[:12]:
+        c = (r.get("cast") or "").strip()
+        keep = [n for n in cast if n in c]
+        r["cast"] = "、".join(keep)          # 只保留名单里的人；清空即空镜
+        ln = (r.get("line") or "").strip().strip("「」“”")
+        r["line"] = ln if ln and ln in text else ""
+        st = (r.get("start") or "").strip()
+        if st and not any(n in st for n in keep):
+            st = ""                          # 起始状态的主语不是本镜入画的人 → 丢弃
+        r["start"] = st
+        ok.append(r)
     return ok
 
 
@@ -925,7 +999,7 @@ def run_gen(aid, mode):
         paths = []
         for k, e in enumerate(EXPRESSIONS):
             out = os.path.join(IMGDIR, "a%02d_%s_expr%d.png" % (aid, re.sub(r"[^\w]", "", name), k))
-            pid = comfy_post(gen_graph(expr_prompt(name, look, e), 1024, 1024, seed=2000 + aid * 7 + k, ref=[base]))
+            pid = comfy_post(gen_graph(expr_prompt(name, look, e), SQ, SQ, seed=2000 + aid * 7 + k, ref=[base]))
             h_ = comfy_wait(pid, jid=None, tag="表情 %s" % e)
             comfy_pull(h_, out)
             if os.path.exists(out):
@@ -938,12 +1012,12 @@ def run_gen(aid, mode):
         return
     if mode == "portrait":
         ref = a["ref"] if a["ref"] and os.path.exists(a["ref"]) else []
-        prompt, w, h = portrait_prompt(name, look, bool(ref)), 1064, 1892
+        prompt, w, h = portrait_prompt(name, look, bool(ref)), PW, PH
         out = os.path.join(IMGDIR, "a%02d_%s_portrait.png" % (aid, re.sub(r"[^\w]", "", name)))
     elif mode == "single":
         ref = a["ref"] if a["ref"] and os.path.exists(a["ref"]) else []
         prompt = single_prompt(a["kind"], name, look)
-        w = h = 1024
+        w = h = SQ
         out = os.path.join(IMGDIR, "a%02d_%s_single.png" % (aid, re.sub(r"[^\w]", "", name)))
     else:
         prompt, w, h = card_prompt(name, look), 1936, 1290
@@ -974,9 +1048,17 @@ ANGLES = ["机位：正面中轴线，%s 面向镜头",
           "机位：略高俯拍，%s 位于画面左三分之一",
           "机位：平视正打，%s 视线朝画面右侧",
           "机位：近距平视，%s 占画面三分之二"]
-STYLE = ("写实电影摄影风格，35mm 镜头，浅景深，暖调实景光，胶片颗粒，"
-         "人物面部清晰不变形，画面干净，无字幕，画面内不出现任何题字、匾额文字、墙面书法挂轴；"
-         "单幅完整画面，不要分屏、不要双联画、不要并排多格、不要画中画")
+STYLE = P.STYLE
+
+# 中式厅堂的"匾额/立轴/字画"是模型的强先验：场景名一提"正堂"，背景就自己挂一幅带字立轴，
+# 到 i2v 会被逐帧放大成竖排"字幕"（实测镜9）。出图前一律从场景描述与画面内容里抹掉这些词。
+SCENE_JUNK = re.compile(r"(中堂悬[^，。；]*匾额|悬[^，。；]*匾额|匾额|书法立轴|水墨山水立轴|山水立轴|立轴|字画|对联|题字|书法)")
+
+
+def clean_scene(t):
+    t = SCENE_JUNK.sub("", t or "")
+    t = re.sub(r"[，、；]{2,}", "，", t)
+    return t.strip("，、； 。")
 
 
 def cn_of(s):
@@ -1071,6 +1153,9 @@ def shot_image(eid, no):
     other = pick[1] if len(pick) > 1 else None
     size = f.get("景别") or SHOT_SIZES[(no - 1) % len(SHOT_SIZES)]
     angle = f.get("角度") or "平视"
+    for k, v in P.ANGLE_REWRITE.items():
+        if k in angle:      # "过肩"会让模型在前景凭空补一个人的肩背（实测镜5 出现粉衣第三人）
+            angle = angle.replace(k, v)
     move = f.get("运镜") or "固定"
     # 特写/大特写不挂场景底图：底图自带的前景桌案与纸卷会被一起搬进来，越近景越明显
     close_up = any(k in size for k in ("特写", "大特"))
@@ -1087,8 +1172,8 @@ def shot_image(eid, no):
         if p2 and os.path.exists(p2) and len(refs) < 3:
             refs.append(p2)
             notes.append("<image{n}> 是 %s 的脸和这身衣服，与上一位是两个人，两张脸不得互换、不得融合" % other["name"])
-    env = sc["name"] if sc else "古风室内"
-    body = f.get("画面内容") or cn_of(s)
+    env = clean_scene((sc["look"] if sc else "") or "")[:70] or (sc["name"] if sc else "古风室内")
+    body = clean_scene(f.get("画面内容") or cn_of(s))
     # 只出现一个人时，把画面内容里其他人的名字换成"对方"，否则模型会照名字再补一个人（实测镜9 双头）
     if lead and not other:
         for c in sorted(chars, key=lambda x: -len(x["name"])):
@@ -1102,13 +1187,11 @@ def shot_image(eid, no):
         # 空镜/道具镜：只画现象，不写人名、不写因果，避免模型补手补人
         for cn in {c["name"] for c in chars}:
             body = body.replace(cn, "")
-        prompt = ("电影剧照，单幅完整画面，一张照片；空镜，画面里没有任何人物、没有人脸、没有手、没有身体；"
-                  "场景：%s；%s，%s，%s镜头；%s" % (env, size, angle, move, body))
-        prompt += "；画面里绝不出现人物、人脸、手、衣袖，只有场景与陈设"
+        prompt = P.FRAME_EMPTY % (env, size, angle, move, body)
+        prompt += P.GUARD_EMPTY
     else:
         # 结构化分镜只取画面需要的字段；"分镜"二字会诱导模型画多格漫画，必须换成剧照口径
-        prompt = "电影剧照，单幅完整画面，一张照片；场景：%s；%s，%s，%s镜头；%s" % (
-            env, size, angle, move, body)
+        prompt = P.FRAME_SHOT % (env, size, angle, move, body)
         if other:
             prompt += "；画面中只有这两个人：%s 在画面左侧，%s 在画面右侧，两人长相不同、不换边、不融合" % (
                 lead["name"], other["name"])
@@ -1123,24 +1206,23 @@ def shot_image(eid, no):
     if st0 and lead and lead["name"] not in st0:
         st0 = ""
     if st0:
-        prompt += "；这一帧停在动作刚开始、尚未完成的一瞬，人物此刻：%s" % st0
+        prompt += P.GUARD_POSE_START % st0
     else:
-        prompt += "；这一帧是动作刚要起来的瞬间，不是动作做完之后的摆拍"
-    prompt += ("；人物不要立正站桩，肩线与身体有朝向，重心偏向动作方向，手上有事可做（握、按、推、扶）"
-               "；画面边缘不出现剧本之外的第三个人，不出现旁人的腿、衣袖或影子" if not nobody else "")
+        prompt += P.GUARD_POSE_PLAIN
+    if not nobody:
+        prompt += P.GUARD_STANCE
     # 纸面/卷轴/灯笼一律不准带字：字会被视频阶段当成字幕逐帧放大烧上去
-    prompt += ("；纸面为满篇竖排小楷、通篇字号一致且虚焦不可辨，纸面不得出现任何居中标题、竖排大字、"
-               "落款大字或单独放大的一个字")
+    prompt += P.GUARD_PAPER_SMALL
     if re.search(r"婚书|书信|信纸|手札|纸页|纸角|卷轴|文书|契", txt):
-        prompt += ("；这件纸品只有单独一张摊开的旧纸，不是书册、不是折页、不是卷轴、不是立在架上的纸卷，"
-                   "画面里只有这一张纸，不得出现第二张纸或第二页")
+        prompt += P.GUARD_PAPER_SINGLE
     if re.search(r"灯", txt):
-        prompt += "；灯笼纸壁素净，无字迹、无题字、无纹样文字"
-    prompt += "；除上述道具外，桌面与背景不摆放任何额外的纸卷、书册、立轴、海报式纸页"
+        prompt += P.GUARD_LANTERN
+    prompt += P.GUARD_NO_EXTRA_PAPER
     if close_up and lead:
-        prompt += ("；这是人物近景：机位贴近，画面只到头顶至腰部，不出现脚、鞋与地面，不画全身站姿"
-                   "；画面上只有这一张脸，门框、窗棂与柱后不得再出现第二张脸或另一个人")
-    prompt += "；背景是素净的木构、窗棂与灰墙，墙面上不挂书法字画、不出现带字挂轴或匾额"
+        prompt += P.GUARD_CLOSEUP
+    prompt += P.GUARD_BG_PLAIN
+    if re.search(r"门框|门外|门口|廊|檐", txt) and lead:
+        prompt += P.GUARD_DOOR_BG
     for i, n in enumerate(notes, 1):
         prompt += "；" + n.replace("{n}", str(i))
     prompt += "；" + STYLE
@@ -1229,13 +1311,14 @@ def do_auto(jid, eid):
 
 # ---------- 出视频：MiniMax H3 导演台（10 册口径） ----------
 
-H3_UNET_I2V = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
-H3_UNET_R2V = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
-H3_CLIP = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
-H3_VVAE = "minimax_h3_video_vae_fp16.safetensors"
-H3_AVAE = "minimax_h3_audio_vae_fp32.safetensors"
-H3_W, H3_H, H3_FPS = 480, 832, 24
-VIDDIR = "/root/ComfyUI/output/video"
+_V = _CFG["video"]
+H3_UNET_I2V = _V["unet_i2v"]
+H3_UNET_R2V = _V["unet_r2v"]
+H3_CLIP = _V["clip"]
+H3_VVAE = _V["vae_video"]
+H3_AVAE = _V["vae_audio"]
+H3_W, H3_H, H3_FPS = int(_V["width"]), int(_V["height"]), int(_V["fps"])
+VIDDIR = os.path.join("/root/ComfyUI", _CFG["paths"]["comfy_output"])
 
 
 def _fields(p):
@@ -1273,10 +1356,7 @@ def video_prompt_official(s, blocks, scene_name=""):
     angle = f.get("角度") or "平视"
     move = f.get("运镜") or "固定"
     body = f.get("画面内容") or (cn_of(s) if s["prompt"] else "")
-    lines = ["Photorealistic live-action Chinese period drama, shot on a cinema camera; real actors, "
-             "natural skin texture with pores, real fabric weave, soft directional daylight, shallow depth of field, "
-             "subtle film grain. Not CG, not 3D render, not illustration, not anime. No subtitles, no on-screen text.",
-             "subject_definitions:"]
+    lines = [P.VIDEO_HEADER, "subject_definitions:"]
     if scene_name:
         lines.append("<Picture 1> is the scene reference: %s，空镜，无人。" % scene_name)
     for k, (c, left, right) in enumerate(blocks, 1):
@@ -1294,22 +1374,17 @@ def video_prompt_official(s, blocks, scene_name=""):
     lines.append("detailed_description:")
     lines.append("[Shot 1] At 00:00.000，%s" % (body if body.endswith(("。", "，", "；")) else body + "。"))
     ang = angle
-    if "过肩" in angle:
-        # "过肩"会让模型在画面前景凭空补一个人的肩背，且衣色随机（实测镜5 出现粉衣陌生人）
-        ang = "侧后方视角，越过主体肩线"
+    for k, v in P.ANGLE_REWRITE.items():
+        if k in ang:
+            # "过肩"会让模型在画面前景凭空补一个人的肩背，且衣色随机（实测镜5 出现粉衣陌生人）
+            ang = ang.replace(k, v)
     lines.append("%s，%s，运镜%s。" % (size, ang, move))
     # 功能句一律英文：中文里的"不切镜""不加字"会被模型当作字幕画上去（实测烧字）
-    lines.append("One continuous take, no cuts, no on-screen text, no subtitles. "
-                 "Text on paper, scrolls and plaques stays fine small script, never enlarged into title lettering. "
-                 "Background hanging scrolls, plaques and lanterns stay plain and unreadable; "
-                 "no calligraphy grows into readable lettering. "
-                 "Only the person or persons already in the first frame appear; "
-                 "no extra character enters, no foreground shoulder, arm or sleeve of a third person.")
+    lines.append(P.VIDEO_RULES)
     lines.append("")
-    lines.append("overall_soundscape: 室内环境音，衣料摩擦与轻呼吸，无旁人说话。")
-    lines.append("non_diegetic_music: 极轻的古琴底噪，若有若无。")
-    neg = ("Negative: no on-screen text, no subtitles, no watermark, no large lettering, no title text, "
-           "no readable calligraphy, no dissolve transitions, no camera shake, no cuts")
+    lines.append(P.SOUNDSCAPE)
+    lines.append(P.MUSIC)
+    neg = P.VIDEO_NEG
     if not blocks:
         neg += ", no people, no hands"
     lines.append(neg + ".")
@@ -1342,7 +1417,9 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
         "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": H3_CLIP, "type": "minimax", "device": "default"}},
         "3": {"class_type": "VAELoader", "inputs": {"vae_name": H3_VVAE}},
         "4": {"class_type": "VAELoader", "inputs": {"vae_name": H3_AVAE}},
-        "28": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0], "shift_video": 12.0, "shift_audio": 3.0}},
+        "28": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0],
+                 "shift_video": float(_V.get("shift_video") or 12.0),
+                 "shift_audio": float(_V.get("shift_audio") or 3.0)}},
     }
     groups, total = {}, 0
     for i, s in enumerate(shots):
@@ -1434,12 +1511,13 @@ def video_graph(ep, shots, chars, scene_img, use_r2v, seed, scene_name="", use_e
     g["5"] = {"class_type": "MiniMaxH3Director", "inputs": {
         "model": ["28", 0], "video_vae": ["3", 0], "audio_vae": ["4", 0], "clip": ["2", 0],
         "task_type": "r2v — 参考主体生视频(Reference to Video)" if use_r2v else "i2v — 图生视频(Image to Video)",
-        "global_prompt": "", "bd_grp_sample": "采样设置", "cfg": 1.0, "seed": seed,
-        "frame_rate": H3_FPS, "width": H3_W, "height": H3_H, "ref_max_size": 864,
+        "global_prompt": "", "bd_grp_sample": "采样设置", "cfg": float(_V.get("cfg") or 1.0), "seed": seed,
+        "frame_rate": H3_FPS, "width": H3_W, "height": H3_H, "ref_max_size": int(_V.get("ref_max_size") or 864),
         "total_frames": total, "timeline_data": "",
-        "steps": 25, "sampler": "res_multistep", "scheduler": "simple",
-        "shift_video": 12.0, "shift_audio": 3.0,
-        "clear_vram_between_segments": True,
+        "steps": int(_V.get("steps") or 25), "sampler": _V.get("sampler") or "res_multistep",
+        "scheduler": _V.get("scheduler") or "simple",
+        "shift_video": float(_V.get("shift_video") or 12.0), "shift_audio": float(_V.get("shift_audio") or 3.0),
+        "clear_vram_between_segments": bool(_V.get("clear_vram_between_segments", True)),
         ("r2v_groups" if use_r2v else "i2v_groups"): ["150", 0],
     }}
     g["6"] = {"class_type": "CreateVideo", "inputs": {"images": ["5", 0], "audio": ["5", 1], "fps": ["5", 2]}}
