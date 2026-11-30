@@ -21,7 +21,7 @@ header{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(-
 .summ b{color:var(--gold);font-weight:700}
 .bar2{display:flex;align-items:center;gap:14px;padding:5px 14px;background:#0e1017;border-bottom:1px solid var(--line);color:var(--dim);font-size:11.5px}
 main{flex:1;min-height:0;overflow:auto;padding:14px 0 8px}
-#cards{max-width:1160px;margin:0 auto;padding:0 16px}
+#cards{max-width:1020px;margin:0 auto;padding:0 16px}
 .card{background:var(--pan);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:11px}
 .card.on{border-color:#4d4634}
 .chead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -31,9 +31,11 @@ main{flex:1;min-height:0;overflow:auto;padding:14px 0 8px}
 .dot{width:7px;height:7px;border-radius:50%;background:#3a4152;display:inline-block}
 .dot.done{background:var(--ok)}.dot.err{background:var(--er)}.dot.run{background:var(--wa)}
 .sw{display:flex;align-items:center;gap:5px;color:var(--dim);font-size:11.5px;cursor:pointer}
-.assets{display:flex;gap:10px;margin-top:8px;align-items:flex-start;flex-wrap:wrap}
-.aimg{display:grid;grid-template-columns:repeat(9,52px);gap:5px}
-.mini{width:52px;height:60px;border-radius:6px;border:1px dashed #2a2f3e;background:#0e1017;position:relative;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#515868;font-size:10px}
+.assets{display:flex;gap:9px;margin-top:7px;align-items:center;flex-wrap:wrap}
+.lb2{color:#5d6478;font-size:10.5px}
+.aimg{display:flex;gap:5px;align-items:center}
+.mini{width:44px;height:54px;border-radius:5px;border:1px solid #2a2f3e;background:#0e1017;position:relative;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#515868;font-size:10px}
+.mini.add{border-style:dashed;color:#6b7287}
 .mini img{width:100%;height:100%;object-fit:cover}
 .mini .t{position:absolute;left:2px;top:2px;background:#000a;border-radius:3px;padding:0 3px;font-size:9px;color:var(--gold)}
 .mini .x{position:absolute;right:2px;top:1px;background:#000a;border-radius:3px;padding:0 4px;font-size:10px;color:#cfd3de;display:none}
@@ -43,6 +45,11 @@ main{flex:1;min-height:0;overflow:auto;padding:14px 0 8px}
 .avline .lb{color:#5d6478;font-size:10.5px;width:22px}
 .chip{font-size:10.5px;padding:2px 6px;border-radius:5px;border:1px solid #2a2f3e;color:#5d6478;cursor:pointer;background:#0e1017}
 .chip.has{border-color:#4a432e;color:var(--gold)}
+.chip.add{border-style:dashed;color:#6b7287}
+.warn{background:#3a1d1d;color:#e8a0a0;border:1px solid #5a2b2b;border-radius:4px;padding:1px 6px;font-size:10.5px}
+.sline{display:flex;align-items:center;gap:8px;margin-top:7px;border-top:1px solid #1b1f28;padding-top:6px;font-size:12px}
+.sline b{color:var(--gold);font-weight:600}
+.sline span{color:var(--dim);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .audios{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px}
 .audios audio{height:30px}
 .script{margin-top:9px;border-top:1px solid #1b1f28;padding-top:6px}
@@ -164,20 +171,34 @@ function renderHead() {
   const c = S.cur;
   if (!c || c.error) { $('summ').innerHTML = '<span>先新建项目或从剧集导入</span>'; return; }
   const m = c.project.meta;
+  let lack = 0, nofilm = 0;
+  c.shots.forEach(s => { if (!(s.slots.image || []).some(x => x.path)) lack++; if (!s.video) nofilm++; });
   $('summ').innerHTML = `<span>总时长 <b>${c.total.toFixed(1)}s</b></span><span>镜头 <b>${c.count}</b></span>
-    <span>参与 <b>${c.run}</b></span><span>比例 <b>${m.aspect}</b></span><span>输出 <b>${m.width}×${m.height}</b></span>`;
+    <span>参与 <b>${c.run}</b></span><span>未出片 <b>${nofilm}</b></span>
+    ${lack ? `<span>缺素材 <b style="color:var(--er)">${lack}</b></span>` : ''}
+    <span>比例 <b>${m.aspect}</b></span><span>输出 <b>${m.width}×${m.height}</b></span>`;
   $('metaLine').textContent = `fps ${m.fps} · 帧网格 5+17k · 音频 ${m.audio === 'reference' ? '原声参考' : m.audio}`;
   $('bRun').textContent = `生成全部（${c.run} 镜）`;
 }
 
-function slotMini(s, kind, it) {
-  const lb = {image: '图', video: '视', audio: '音'}[kind] + it.idx;
-  if (kind === 'image') {
-    const inner = it.path ? `<img src="/api/file?p=${encodeURIComponent(it.path)}">` : `<span>${lb}</span>`;
-    return `<div class="mini" data-sid="${s.id}" data-kind="image" data-idx="${it.idx}" title="${esc(it.path || '空')}">${inner}
-      <span class="t">${lb}</span>${it.path ? `<span class="x">×</span>` : ''}</div>`;
-  }
-  return `<span class="chip ${it.path ? 'has' : ''}" data-sid="${s.id}" data-kind="${kind}" data-idx="${it.idx}" title="${esc(it.path || '空')}">${lb}${it.path ? ' ✓' : ''}</span>`;
+function imgBox(s, it) {
+  const lb = '图' + it.idx;
+  return `<div class="mini" data-sid="${s.id}" data-kind="image" data-idx="${it.idx}" title="${esc(it.path)}">
+    <img src="/api/file?p=${encodeURIComponent(it.path)}"><span class="t">${lb}</span><span class="x">×</span></div>`;
+}
+function addBox(s, kind) {
+  const lb = {image: '+ 图位', video: '+ 视', audio: '+ 音'}[kind];
+  return kind === 'image'
+    ? `<div class="mini add" data-add="1" data-sid="${s.id}" data-kind="image">${lb}</div>`
+    : `<span class="chip add" data-add="1" data-sid="${s.id}" data-kind="${kind}">${lb}</span>`;
+}
+function warnsOf(s) {
+  const w = [];
+  const imgs = (s.slots.image || []).filter(x => x.path).length;
+  const cast = ((s.prompt || '').match(/【入画】([^【]*)/) || [])[1] || '';
+  if (!s.prompt) w.push('缺提示词');
+  else if (!imgs) w.push(cast && !/空镜|无人/.test(cast) ? '缺人物图' : '缺场景图');
+  return w;
 }
 
 function fieldsOf(p) {
@@ -207,47 +228,55 @@ function renderCards() {
   const vprefix = (c.project.meta.width || 480) + '×' + (c.project.meta.height || 832);
   $('cards').innerHTML = c.shots.map((s, i) => {
     const st = s.status === 'done' ? 'done' : (s.status === 'running' ? 'run' : (s.status === 'error' ? 'err' : ''));
-    const audios = (s.slots.audio || []).filter(a => a.path)
-      .map(a => `<audio controls preload="none" src="/api/file?p=${encodeURIComponent(a.path)}"></audio>`).join('');
+    const imgs = (s.slots.image || []).filter(x => x.path);
+    const vids = (s.slots.video || []).filter(x => x.path);
+    const auds = (s.slots.audio || []).filter(x => x.path);
+    const audios = auds.map(a => `<audio controls preload="none" src="/api/file?p=${encodeURIComponent(a.path)}"></audio>`).join('');
     const f = fieldsOf(s.prompt);
+    const wr = warnsOf(s);
     return `<article class="card" id="c${s.id}">
   <div class="chead">
     <span class="no">${String(i + 1).padStart(2, '0')}</span>
     <span class="times">${s.start.toFixed(1)}–${s.end.toFixed(1)}s · ${Number(s.dur).toFixed(1)}s · ${s.frames}帧</span>
-    <span class="dot ${st}"></span><span class="hint">${esc(s.status || '未出')}</span>
+    <span class="dot ${st}"></span>
+    ${wr.map(w => `<span class="warn">${w}</span>`).join('')}
     <div class="sp"></div>
-    <label class="sw"><input type="checkbox" data-f="cont" data-sid="${s.id}" ${s.continuity ? 'checked' : ''}> 引用上一镜</label>
-    <label class="sw"><input type="checkbox" data-f="run" data-sid="${s.id}" ${s.run_enabled ? 'checked' : ''}> 参与运行</label>
-    ${s.video ? `<button class="btn sm filmbtn" data-play="${esc(s.video)}">▶ 本镜成片</button>` : ''}
-    <button class="btn sm" onclick="runOne(${s.ord})">只重跑本镜</button>
+    <label class="sw"><input type="checkbox" data-f="cont" data-sid="${s.id}" ${s.continuity ? 'checked' : ''}> 接上一镜</label>
+    <label class="sw"><input type="checkbox" data-f="run" data-sid="${s.id}" ${s.run_enabled ? 'checked' : ''}> 参与</label>
+    ${s.video ? `<button class="btn sm filmbtn" data-play="${esc(s.video)}">▶ 成片</button>` : ''}
+    <button class="btn sm" onclick="runOne(${s.ord})">重跑</button>
     <button class="btn sm" onclick="shotOp('copy',${s.id})">复制</button>
-    <button class="btn sm" onclick="shotOp('del',${s.id})">删除</button>
+    <button class="btn sm" onclick="shotOp('del',${s.id})">删</button>
   </div>
   <div class="assets">
-    <div class="aimg">${(s.slots.image || []).map(it => slotMini(s, 'image', it)).join('')}</div>
+    <span class="lb2">图 ${imgs.length}/9</span>
+    <div class="aimg">${imgs.map(it => imgBox(s, it)).join('')}${imgs.length < 9 ? addBox(s, 'image') : ''}</div>
     <div class="avs">
-      <div class="avline"><span class="lb">视</span>${(s.slots.video || []).map(it => slotMini(s, 'video', it)).join('')}</div>
-      <div class="avline"><span class="lb">音</span>${(s.slots.audio || []).map(it => slotMini(s, 'audio', it)).join('')}</div>
-      <div class="avline"><span class="lb">人</span><select data-bind="${s.id}" style="width:120px"><option value="">选人进图位</option>${charOpts}</select>
-        <button class="btn sm" onclick="bindChar(${s.id})">绑</button></div>
+      <div class="avline"><span class="lb2">视</span>${vids.map(it => `<span class="chip has" data-sid="${s.id}" data-kind="video" data-idx="${it.idx}">视${it.idx} ✓</span>`).join('')}${vids.length < 3 ? addBox(s, 'video') : ''}</div>
+      <div class="avline"><span class="lb2">音</span>${auds.map(it => `<span class="chip has" data-sid="${s.id}" data-kind="audio" data-idx="${it.idx}">音${it.idx} ✓</span>`).join('')}${auds.length < 3 ? addBox(s, 'audio') : ''}</div>
     </div>
   </div>
   ${audios ? `<div class="audios">${audios}</div>` : ''}
-  <details class="script">
-    <summary><b>镜头脚本</b><span class="sumline">${esc(sumLine(s.prompt))}</span><span class="ar">展开</span></summary>
+  <div class="sline"><b>脚本</b><span>${esc(sumLine(s.prompt))}</span><button class="btn sm gho" onclick="toggleScript(${s.id})">编辑</button></div>
+  <details class="script" id="d${s.id}">
+    <summary style="display:none"></summary>
     <div class="fgr">${f.map(a => `<i><b>${esc(a[0])}</b>${esc(a[1].slice(0, 60))}</i>`).join('') || '<i>提示词还没写</i>'}</div>
-    <div class="row"><input type="text" data-f="title" data-sid="${s.id}" value="${esc(s.title)}" style="width:200px" placeholder="镜头标题">
-      <input type="number" data-f="dur" data-sid="${s.id}" value="${Number(s.dur).toFixed(2)}" min="1" step="0.5" style="width:80px" placeholder="时长">
+    <div class="row"><input type="text" data-f="title" data-sid="${s.id}" value="${esc(s.title)}" style="width:190px" placeholder="镜头标题">
+      <input type="number" data-f="dur" data-sid="${s.id}" value="${Number(s.dur).toFixed(2)}" min="1" step="0.5" style="width:76px" placeholder="时长">
       <span class="hint">秒 → ${s.frames} 帧</span>
-      <div class="spacer" style="flex:1"></div>
-      <span class="hint">${vprefix} · 提示词 ${(s.prompt || '').length} 字</span></div>
+      <span class="hint" style="margin-left:auto">${vprefix}</span></div>
     <textarea data-f="prompt" data-sid="${s.id}" style="margin-top:7px" placeholder="【景别】…【画面内容】…【台词】…">${esc(s.prompt)}</textarea>
     <div class="row"><input type="text" data-f="neg" data-sid="${s.id}" value="${esc(s.negative)}" style="flex:1" placeholder="负面：不要字幕 / 不要额外人物 / 不要抖动"></div>
+    <div class="row"><span class="hint">补人物图：</span><select data-bind="${s.id}" style="width:120px"><option value="">选人进图位</option>${charOpts}</select>
+      <button class="btn sm" onclick="bindChar(${s.id})">绑</button>
+      <span class="hint">人物图优先定妆单图</span></div>
   </details>
 </article>`;
   }).join('') || '<div class="hint" style="padding:24px">还没有镜头。从剧集导入，或点右上「新建」。</div>';
 }
-
+function toggleScript(id) {
+  const d = $('d' + id); if (d) d.open = !d.open;
+}
 // 输入委托：防抖保存
 const timers = {};
 document.addEventListener('input', (ev) => {
@@ -275,8 +304,8 @@ async function saveShot(sid) {
   const r = await api('/api/dir/project?id=' + S.cur.project.id);
   if (r && !r.error) {
     S.cur = r; renderHead(); renderTrack();
-    const sum = document.querySelector(`#c${sid} .sumline`);
-    if (sum) sum.textContent = sumLine(prompt ?? '');
+    const sl = document.querySelector(`#c${sid} .sline span`);
+    if (sl) sl.textContent = sumLine(prompt ?? '');
   }
 }
 
@@ -285,7 +314,16 @@ document.addEventListener('click', async (ev) => {
   const x = ev.target.closest('.mini .x');
   if (x) { ev.stopPropagation(); const m = x.closest('.mini'); await putSlot(m.dataset.sid, 'image', Number(m.dataset.idx), '', 0); return; }
   const m = ev.target.closest('.mini, .chip');
-  if (m) { ev.stopPropagation(); pickSlot(m.dataset.sid, m.dataset.kind, Number(m.dataset.idx)); return; }
+  if (m) {
+    ev.stopPropagation();
+    let idx = Number(m.dataset.idx);
+    if (m.dataset.add) {
+      const sh = (S.cur.shots || []).find(x => String(x.id) === String(m.dataset.sid));
+      const arr = (sh && sh.slots[m.dataset.kind]) || [];
+      const e = arr.find(x => !x.path); idx = e ? e.idx : 1;
+    }
+    pickSlot(m.dataset.sid, m.dataset.kind, idx); return;
+  }
   const fl = ev.target.closest('.filmbtn');
   if (fl) {
     openDrawer(true);
