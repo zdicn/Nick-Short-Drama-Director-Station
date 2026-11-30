@@ -1191,6 +1191,17 @@ def run_gen(aid, mode):
     con.commit()
     con.close()
     log("资产 %s %s 出图完成" % (name, mode))
+    # 出一张图 = 一份资产 = 一个 TP 号，立刻进索引，不等整条链跑完
+    try:
+        import director as _d
+        con = db()
+        a = con.execute("SELECT name,kind,novel_id,single,portrait FROM assets WHERE id=?", (aid,)).fetchone()
+        con.close()
+        img = (a["single"] or a["portrait"]) if a else ""
+        if img:
+            _d.registry_add(int(a["novel_id"]), "asset:%d" % aid, a["name"], img, aid, a["kind"])
+    except Exception as e:
+        log("登记 TP 号失败：%s" % str(e)[:100])
 
 
 # ---------- 分镜 / 整集 ----------
@@ -2141,6 +2152,16 @@ class H(BaseHTTPRequestHandler):
                 con.commit()
                 con.close()
                 log("人物 %s 绑定音色 %s" % (body["id"], os.path.basename(body.get("voice") or "")))
+                try:
+                    import director as _d
+                    con = db()
+                    a = con.execute("SELECT name,novel_id,voice FROM assets WHERE id=?", (int(body["id"]),)).fetchone()
+                    con.close()
+                    if a and a["voice"]:
+                        _d.registry_add(int(a["novel_id"]), "voice:%d" % int(body["id"]),
+                                        "%s·音色" % a["name"], a["voice"], int(body["id"]), "voice")
+                except Exception as e:
+                    log("登记 BM 号失败：%s" % str(e)[:80])
                 return self._send(200, {"ok": True})
             if p == "/api/asset/del":
                 con = db()

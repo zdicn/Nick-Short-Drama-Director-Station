@@ -167,7 +167,11 @@ def registry(nid):
     con.close()
     for r in rows:
         a = ast.get(int(r["asset_id"] or 0)) or {}
-        r["kind"] = a.get("kind") or "character"
+        k = a.get("kind")
+        if not k:
+            key = r.get("key") or ""
+            k = "video" if key.startswith("shot:") else ("voice" if key.startswith("voice:") else "character")
+        r["kind"] = k
         r["asset_name"] = a.get("name") or ""
         r["locked"] = int(a.get("locked") or 0)
         r["status"] = a.get("status") or ""
@@ -1116,6 +1120,13 @@ def asset_index(nid):
             lines.append("%s 第%s集·镜%02d %s → %s" % (o["code"], o["ep"], o["shot"], o["title"], o["video"]))
     else:
         lines.append("（还没有成片分段）")
+    miss = [x for x in items if not (x["path"] and os.path.exists(x["path"]))]
+    npic = sum(1 for x in items if x["kind"] in ("character", "scene", "prop"))
+    nvoz = sum(1 for x in items if x["kind"] == "voice")
+    lines.append("## 索引核对")
+    lines.append("图 %d / 声音 %d / 成片 %d（一一对应），缺文件 %d 条" % (npic, nvoz, len(done), len(miss)))
+    for x in miss[:20]:
+        lines.append("缺 %s %s" % (x.get("code") or x["idx"], x["label"]))
     return {"novel": nid, "assets": items, "outputs": outs, "text": "\n".join(lines)}
 
 
